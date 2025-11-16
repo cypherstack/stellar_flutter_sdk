@@ -5,60 +5,57 @@
 import 'effect_responses.dart';
 import '../response.dart';
 
-/// Represents sequence_bumped effect response.
-/// See: <a href="https://developers.stellar.org/api/resources/effects/" target="_blank">Effects</a>.
+/// Represents a sequence bumped effect response from Horizon.
+///
+/// This effect occurs when an account manually increases its sequence number using
+/// the Bump Sequence operation. Bumping the sequence number is typically used to
+/// invalidate any pre-signed transactions with lower sequence numbers, or to prepare
+/// the account for future transactions with specific sequence requirements.
+///
+/// The sequence number is a transaction-level nonce that ensures transaction uniqueness
+/// and ordering. Each transaction uses the account's current sequence number plus one.
+///
+/// Triggered by: BumpSequenceOperation
+/// Returned by: Horizon API effects endpoint when querying for sequence bump effects
+///
+/// Example:
+/// ```dart
+/// final effects = await sdk.effects.forAccount('account_id').execute();
+/// for (var effect in effects.records) {
+///   if (effect is SequenceBumpedEffectResponse) {
+///     print('Sequence bumped to: ${effect.newSequence}');
+///   }
+/// }
+/// ```
+///
+/// See also:
+/// - [BumpSequenceOperation] for bumping sequence numbers
+/// - [Stellar developer docs](https://developers.stellar.org)
 class SequenceBumpedEffectResponse extends EffectResponse {
-  int? newSequence;
+  /// The new sequence number for the account after the bump
+  int newSequence;
 
-  SequenceBumpedEffectResponse(this.newSequence);
+  /// Creates a [SequenceBumpedEffectResponse] with new sequence number and effect details.
+  SequenceBumpedEffectResponse(
+      this.newSequence,
+      super.id,
+      super.type_i,
+      super.type,
+      super.createdAt,
+      super.pagingToken,
+      super.account,
+      super.links);
 
   factory SequenceBumpedEffectResponse.fromJson(Map<String, dynamic> json) =>
-      SequenceBumpedEffectResponse(convertInt(json['new_seq']))
-        ..id = json['id']
-        ..account = json['account'] == null ? null : json['account']
-        ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-        ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-        ..type = json['type']
-        ..createdAt = json['created_at']
-        ..pagingToken = json['paging_token']
-        ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
-}
-
-class TrustLineFlagsUpdatedEffectResponse extends EffectResponse {
-  String? trustor;
-  String? assetType;
-  String? assetCode;
-  String? assetIssuer;
-  bool? authorizedFlag;
-  bool? authorizedToMaintainLiabilitiesFlag;
-  bool? clawbackEnabledFlag;
-
-  TrustLineFlagsUpdatedEffectResponse(
-      this.trustor,
-      this.assetType,
-      this.assetCode,
-      this.assetIssuer,
-      this.authorizedFlag,
-      this.authorizedToMaintainLiabilitiesFlag,
-      this.clawbackEnabledFlag);
-
-  factory TrustLineFlagsUpdatedEffectResponse.fromJson(Map<String, dynamic> json) =>
-      TrustLineFlagsUpdatedEffectResponse(
-          json['trustor'],
-          json['asset_type'],
-          json['asset_code'],
-          json['asset_issuer'],
-          json['authorized_flag'] == null ? null : json['authorized_flag'],
-          json['authorized_to_maintain_liabilites_flag'] == null
-              ? null
-              : json['authorized_to_maintain_liabilites_flag'],
-          json['clawback_enabled_flag'] == null ? null : json['clawback_enabled_flag'])
-        ..id = json['id']
-        ..account = json['account'] == null ? null : json['account']
-        ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-        ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-        ..type = json['type']
-        ..createdAt = json['created_at']
-        ..pagingToken = json['paging_token']
-        ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
+      SequenceBumpedEffectResponse(
+          convertInt(json['new_seq'])!,
+          json['id'],
+          json['type_i'],
+          json['type'],
+          json['created_at'],
+          json['paging_token'],
+          json['account'],
+          EffectResponseLinks.fromJson(json['_links']))
+        ..accountMuxed = json['account_muxed']
+        ..accountMuxedId = json['account_muxed_id'];
 }

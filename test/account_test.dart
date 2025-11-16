@@ -1,20 +1,31 @@
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 import 'dart:math';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'tests_util.dart';
 
 void main() {
-  StellarSDK sdk = StellarSDK.TESTNET;
+  String testOn = 'testnet'; //'futurenet';
+  StellarSDK sdk =
+      testOn == 'testnet' ? StellarSDK.TESTNET : StellarSDK.FUTURENET;
+  Network network = testOn == 'testnet' ? Network.TESTNET : Network.FUTURENET;
 
   test('test set account options', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
-    int seqNum = accountA.sequenceNumber;
+    BigInt seqNum = accountA.sequenceNumber;
 
     KeyPair keyPairB = KeyPair.random();
 
@@ -40,10 +51,13 @@ void main() {
         .addMemo(Memo.text("Test create account"))
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
+    assert(response.successfulTransaction != null);
+    assert(response.successfulTransaction!.id == response.hash!);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     accountA = await sdk.accounts.account(keyPairA.accountId);
@@ -72,21 +86,32 @@ void main() {
     assert(accountA.flags.authImmutable == false);
 
     // Find account for signer.
-    Page<AccountResponse> accounts = await sdk.accounts.forSigner(keyPairB.accountId).execute();
+    Page<AccountResponse> accounts =
+        await sdk.accounts.forSigner(keyPairB.accountId).execute();
     aFound = false;
-    for (AccountResponse? account in accounts.records!) {
+    for (AccountResponse? account in accounts.records) {
       if (account!.accountId == keyPairA.accountId) {
         aFound = true;
         break;
       }
     }
     assert(aFound);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test find accounts for asset', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -94,12 +119,14 @@ void main() {
 
     // fund account C.
     Transaction transaction = new TransactionBuilder(accountA)
-        .addOperation(new CreateAccountOperationBuilder(accountCId, "10").build())
+        .addOperation(
+            new CreateAccountOperationBuilder(accountCId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
@@ -110,9 +137,11 @@ void main() {
     ChangeTrustOperation changeTrustOperation =
         ChangeTrustOperationBuilder(iomAsset, "200999").build();
 
-    transaction = new TransactionBuilder(accountC).addOperation(changeTrustOperation).build();
+    transaction = new TransactionBuilder(accountC)
+        .addOperation(changeTrustOperation)
+        .build();
 
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -122,12 +151,22 @@ void main() {
     AccountsRequestBuilder ab = sdk.accounts.forAsset(iomAsset);
     Page<AccountResponse> accounts = await ab.execute();
     bool cFound = false;
-    for (AccountResponse? account in accounts.records!) {
-      if (account!.accountId == keyPairC.accountId) {
+    for (AccountResponse account in accounts.records) {
+      if (account.accountId == keyPairC.accountId) {
         cFound = true;
       }
     }
     assert(cFound);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountCId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountCId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test account merge', () async {
@@ -137,18 +176,26 @@ void main() {
     String accountXId = keyPairX.accountId;
     String accountYId = keyPairY.accountId;
 
-    await FriendBot.fundTestAccount(accountXId);
-    await FriendBot.fundTestAccount(accountYId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountXId);
+      await FriendBot.fundTestAccount(accountYId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountXId);
+      await FuturenetFriendBot.fundTestAccount(accountYId);
+    }
 
-    AccountMergeOperation accountMergeOperation = AccountMergeOperationBuilder(accountXId).build();
+    AccountMergeOperation accountMergeOperation =
+        AccountMergeOperationBuilder(accountXId).build();
 
     AccountResponse accountY = await sdk.accounts.account(accountYId);
-    Transaction transaction =
-        TransactionBuilder(accountY).addOperation(accountMergeOperation).build();
+    Transaction transaction = TransactionBuilder(accountY)
+        .addOperation(accountMergeOperation)
+        .build();
 
-    transaction.sign(keyPairY, Network.TESTNET);
+    transaction.sign(keyPairY, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
@@ -158,6 +205,16 @@ void main() {
       print(error.toString());
       assert(error is ErrorResponse && error.code == 404);
     });
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountXId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountYId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountXId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountYId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test account merge muxed source and destination account', () async {
@@ -167,24 +224,32 @@ void main() {
     String accountXId = keyPairX.accountId;
     String accountYId = keyPairY.accountId;
 
-    await FriendBot.fundTestAccount(accountXId);
-    await FriendBot.fundTestAccount(accountYId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountXId);
+      await FriendBot.fundTestAccount(accountYId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountXId);
+      await FuturenetFriendBot.fundTestAccount(accountYId);
+    }
 
     MuxedAccount muxedDestinationAccount = MuxedAccount(accountXId, 10120291);
     MuxedAccount muxedSourceAccount = MuxedAccount(accountYId, 9999999999);
 
     AccountMergeOperation accountMergeOperation =
-        AccountMergeOperationBuilder.forMuxedDestinationAccount(muxedDestinationAccount)
+        AccountMergeOperationBuilder.forMuxedDestinationAccount(
+                muxedDestinationAccount)
             .setMuxedSourceAccount(muxedSourceAccount)
             .build();
 
     AccountResponse accountY = await sdk.accounts.account(accountYId);
-    Transaction transaction =
-        TransactionBuilder(accountY).addOperation(accountMergeOperation).build();
+    Transaction transaction = TransactionBuilder(accountY)
+        .addOperation(accountMergeOperation)
+        .build();
 
-    transaction.sign(keyPairY, Network.TESTNET);
+    transaction.sign(keyPairY, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
@@ -196,39 +261,64 @@ void main() {
       print(error.toString());
       assert(error is ErrorResponse && error.code == 404);
     });
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountXId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountYId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountXId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountYId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test bump sequence', () async {
     KeyPair keyPair = KeyPair.random();
     String accountId = keyPair.accountId;
 
-    await FriendBot.fundTestAccount(accountId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountId);
+    }
 
     AccountResponse account = await sdk.accounts.account(accountId);
-    int startSequence = account.sequenceNumber;
+    BigInt startSequence = account.sequenceNumber;
 
     BumpSequenceOperation bumpSequenceOperation =
-        BumpSequenceOperationBuilder(startSequence + 10).build();
+        BumpSequenceOperationBuilder(startSequence + BigInt.from(10)).build();
 
     Transaction transaction =
         TransactionBuilder(account).addOperation(bumpSequenceOperation).build();
 
-    transaction.sign(keyPair, Network.TESTNET);
+    transaction.sign(keyPair, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     account = await sdk.accounts.account(accountId);
 
-    assert(startSequence + 10 == account.sequenceNumber);
+    assert(startSequence + BigInt.from(10) == account.sequenceNumber);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test manage data', () async {
     KeyPair keyPair = KeyPair.random();
     String accountId = keyPair.accountId;
 
-    await FriendBot.fundTestAccount(accountId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountId);
+    }
 
     AccountResponse account = await sdk.accounts.account(accountId);
 
@@ -238,13 +328,16 @@ void main() {
     List<int> list = value.codeUnits;
     Uint8List valueBytes = Uint8List.fromList(list);
 
-    ManageDataOperation manageDataOperation = ManageDataOperationBuilder(key, valueBytes).build();
+    ManageDataOperation manageDataOperation =
+        ManageDataOperationBuilder(key, valueBytes).build();
 
-    Transaction transaction = TransactionBuilder(account).addOperation(manageDataOperation).build();
+    Transaction transaction =
+        TransactionBuilder(account).addOperation(manageDataOperation).build();
 
-    transaction.sign(keyPair, Network.TESTNET);
+    transaction.sign(keyPair, network);
 
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
@@ -257,8 +350,9 @@ void main() {
 
     manageDataOperation = ManageDataOperationBuilder(key, null).build();
 
-    transaction = TransactionBuilder(account).addOperation(manageDataOperation).build();
-    transaction.sign(keyPair, Network.TESTNET);
+    transaction =
+        TransactionBuilder(account).addOperation(manageDataOperation).build();
+    transaction.sign(keyPair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -266,13 +360,20 @@ void main() {
 
     account = await sdk.accounts.account(accountId);
     assert(!account.data.keys.contains(key));
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('test muxed account ID (M..)', () {
     String med25519AccountId =
         'MAQAA5L65LSYH7CQ3VTJ7F3HHLGCL3DSLAR2Y47263D56MNNGHSQSAAAAAAAAAAE2LP26';
     MuxedAccount? mux = MuxedAccount.fromAccountId(med25519AccountId);
-    assert(mux!.ed25519AccountId == 'GAQAA5L65LSYH7CQ3VTJ7F3HHLGCL3DSLAR2Y47263D56MNNGHSQSTVY');
+    assert(mux!.ed25519AccountId ==
+        'GAQAA5L65LSYH7CQ3VTJ7F3HHLGCL3DSLAR2Y47263D56MNNGHSQSTVY');
     assert(mux!.id == 1234);
     assert(mux!.accountId == med25519AccountId);
   });
@@ -280,7 +381,11 @@ void main() {
   test('stream transactions for an account', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(accountAId);
 
     KeyPair keyPairB = KeyPair.random();
@@ -290,12 +395,11 @@ void main() {
     Transaction transaction = TransactionBuilder(accountA)
         .addOperation(CreateAccountOperationBuilder(accountBId, "1000").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
-    await sdk.submitTransaction(transaction);
+        await sdk.submitTransaction(transaction);
     assert(response.success);
-
 
     String amount = "10";
     int count = 0;
@@ -313,22 +417,22 @@ void main() {
         AccountResponse accountB = await sdk.accounts.account(accountBId);
         transaction = TransactionBuilder(accountB)
             .addOperation(
-            PaymentOperationBuilder(accountAId, Asset.NATIVE, amount).build())
+                PaymentOperationBuilder(accountAId, Asset.NATIVE, amount)
+                    .build())
             .build();
-        transaction.sign(keyPairB, Network.TESTNET);
-        SubmitTransactionResponse submitResponse = await sdk.submitTransaction(
-            transaction);
+        transaction.sign(keyPairB, network);
+        SubmitTransactionResponse submitResponse =
+            await sdk.submitTransaction(transaction);
         assert(submitResponse.success);
       }
-
     });
 
     AccountResponse accountB = await sdk.accounts.account(accountBId);
     transaction = TransactionBuilder(accountB)
         .addOperation(
-        PaymentOperationBuilder(accountAId, Asset.NATIVE, amount).build())
+            PaymentOperationBuilder(accountAId, Asset.NATIVE, amount).build())
         .build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
 
@@ -336,5 +440,193 @@ void main() {
 
     subscription.cancel();
     assert(count == 3);
+  });
+
+  test('test account data endpoint', () async {
+    // Test with live network first
+    KeyPair keyPair = KeyPair.random();
+    String accountId = keyPair.accountId;
+
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountId);
+    }
+
+    AccountResponse account = await sdk.accounts.account(accountId);
+
+    // Set some data on the account
+    String key = "test_key";
+    String value = "Hello, Stellar!";
+    List<int> list = value.codeUnits;
+    Uint8List valueBytes = Uint8List.fromList(list);
+
+    ManageDataOperation manageDataOperation =
+        ManageDataOperationBuilder(key, valueBytes).build();
+
+    Transaction transaction =
+        TransactionBuilder(account).addOperation(manageDataOperation).build();
+
+    transaction.sign(keyPair, network);
+
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
+    assert(response.success);
+
+    // Now test the new accountData endpoint
+    AccountDataResponse dataResponse =
+        await sdk.accounts.accountData(accountId, key);
+
+    // Verify the base64 encoded value
+    assert(dataResponse.value == base64Encode(valueBytes));
+
+    // Verify the decoded bytes
+    assert(listEquals(dataResponse.decodedValue, valueBytes));
+
+    // Verify the decoded string
+    assert(dataResponse.decodedString == value);
+    assert(dataResponse.decodedStringOrNull == value);
+
+    // Clean up - remove the data
+    manageDataOperation = ManageDataOperationBuilder(key, null).build();
+    transaction =
+        TransactionBuilder(account).addOperation(manageDataOperation).build();
+    transaction.sign(keyPair, network);
+
+    response = await sdk.submitTransaction(transaction);
+    assert(response.success);
+
+    // Verify data is removed - should throw an error
+    bool errorThrown = false;
+    try {
+      await sdk.accounts.accountData(accountId, key);
+    } catch (e) {
+      errorThrown = true;
+    }
+    assert(errorThrown);
+  });
+
+  test('test account data endpoint with mock client', () async {
+    // Test successful data retrieval
+    final mockClient = MockClient((request) async {
+      // Verify the request is made to the correct endpoint
+      expect(request.url.path, '/accounts/GDTEST/data/test_key');
+      expect(request.method, 'GET');
+
+      // Return mock response matching actual Horizon format
+      String jsonData = '''
+        {
+          "value": "SGVsbG8sIFN0ZWxsYXIh"
+        }
+      ''';
+
+      return http.Response(jsonData, 200);
+    });
+
+    // Create SDK with mock client
+    final sdk = StellarSDK('https://horizon.stellar.org');
+    sdk.httpClient = mockClient;
+
+    // Execute account data request
+    final response = await sdk.accounts.accountData('GDTEST', 'test_key');
+
+    expect(response.value, 'SGVsbG8sIFN0ZWxsYXIh');
+    expect(response.decodedString, 'Hello, Stellar!');
+    expect(response.decodedStringOrNull, 'Hello, Stellar!');
+    expect(response.decodedValue, equals(Uint8List.fromList('Hello, Stellar!'.codeUnits)));
+  });
+
+  test('test account data endpoint with non-UTF8 data', () async {
+    // Test with binary data that is not valid UTF-8
+    final mockClient = MockClient((request) async {
+      // Return mock response with binary data
+      String base64BinaryData = base64Encode([0xFF, 0xFE, 0x00, 0x01, 0x02]);
+      String jsonData = '''
+        {
+          "value": "$base64BinaryData"
+        }
+      ''';
+
+      return http.Response(jsonData, 200);
+    });
+
+    final sdk = StellarSDK('https://horizon.stellar.org');
+    sdk.httpClient = mockClient;
+
+    final response = await sdk.accounts.accountData('GDTEST', 'binary_key');
+
+    // Verify base64 value
+    expect(response.value, base64Encode([0xFF, 0xFE, 0x00, 0x01, 0x02]));
+
+    // Verify decoded bytes
+    expect(response.decodedValue, equals(Uint8List.fromList([0xFF, 0xFE, 0x00, 0x01, 0x02])));
+
+    // Verify that decodedStringOrNull returns null for non-UTF8 data
+    expect(response.decodedStringOrNull, isNull);
+
+    // Verify that decodedString throws for non-UTF8 data
+    expect(() => response.decodedString, throwsA(isA<FormatException>()));
+  });
+
+  test('test account data endpoint not found', () async {
+    // Test 404 response
+    final mockClient = MockClient((request) async {
+      // Return 404 response
+      String jsonData = '''
+        {
+          "type": "https://stellar.org/horizon-errors/not_found",
+          "title": "Resource Missing",
+          "status": 404,
+          "detail": "The resource at the url requested was not found."
+        }
+      ''';
+
+      return http.Response(jsonData, 404);
+    });
+
+    final sdk = StellarSDK('https://horizon.stellar.org');
+    sdk.httpClient = mockClient;
+
+    bool errorThrown = false;
+    try {
+      await sdk.accounts.accountData('GDTEST', 'nonexistent_key');
+    } catch (e) {
+      errorThrown = true;
+      expect(e, isA<ErrorResponse>());
+      if (e is ErrorResponse) {
+        expect(e.code, 404);
+      }
+    }
+    expect(errorThrown, isTrue);
+  });
+
+  test('test account data response JSON serialization', () async {
+    // Test toJson and fromJson methods
+    final originalResponse = AccountDataResponse('SGVsbG8sIFN0ZWxsYXIh');
+
+    // Convert to JSON
+    final json = originalResponse.toJson();
+    expect(json['value'], 'SGVsbG8sIFN0ZWxsYXIh');
+
+    // Parse from JSON
+    final parsedResponse = AccountDataResponse.fromJson(json);
+    expect(parsedResponse.value, originalResponse.value);
+    expect(parsedResponse.decodedString, 'Hello, Stellar!');
+  });
+
+  test('test account data URL construction', () async {
+    final mockClient = MockClient((request) async {
+      // Verify URL is properly constructed with special characters
+      // Note: + character gets encoded as %20 in the path, not %2B
+      expect(request.url.toString(), contains('/accounts/GDTEST/data/special+key%20with%20spaces'));
+
+      return http.Response('{"value": "dGVzdA=="}', 200);
+    });
+
+    final sdk = StellarSDK('https://horizon.stellar.org');
+    sdk.httpClient = mockClient;
+
+    // Test with special characters in key
+    await sdk.accounts.accountData('GDTEST', 'special+key with spaces');
   });
 }

@@ -1,3 +1,132 @@
+## [2.1.8] - 16.Nov.2025.
+- Replace magic numbers with named constants for improved code maintainability
+- Update Dart SDK constraint from >=2.17.0 to >=3.0.0
+- Add documentation for 510 classes (100% coverage)
+- Add documentation for constructors, methods, and properties (95%+ coverage)
+- Add 100+ code examples across SDK features
+- Fix signed payload strkey validation (minimum length corrected from 56 to 69 characters)
+- Fix SEP-7 URI message parameter mapping (message was incorrectly assigned to publicKey parameter)
+- Fix SEP-6 transaction query language parameter (lang was incorrectly using kind value)
+- Fix TrustLine effect field name typo in authorizedToMaintainLiabilities
+- Fix Address utility claimable balance type handling (was returning forContractId instead of forClaimableBalanceId)
+- Fix Soroban address XDR muxed account serialization (was using accountId instead of muxedAccountId)
+
+## [2.1.7] - 16.Oct.2025.
+- SEP-01: add `WEB_AUTH_FOR_CONTRACTS_ENDPOINT` and `WEB_AUTH_CONTRACT_ID` fields.
+- SEP-47: expose the supported SEPs of soroban contracts (parsed from the meta entries)
+- SEP-48: extend the soroban contract parser and related classes for full SEP-48 support (including events)
+
+## [2.1.6] - 09.Oct.2025.
+- Horizon: add support for health check endpoint
+- Horizon: add support for the /accounts/{account_id}/data/{key} endpoint
+- Horizon: add account query parameter for the liquidity_pools endpoint that lists all available liquidity pools.
+- RPC: add support for getLedgers endpoint
+
+## [2.1.5] - 29.Sep.2025.
+- Soroban: add endLedger param to getEvents RPC method
+
+## [2.1.4] - 12.Sep.2025.
+- SEP-6: fix fee details parsing in history transactions
+
+## [2.1.3] - 30.Aug.2025.
+- Official support for contract bindings
+- Update dependencies
+
+## [2.1.2] - 11.Aug.2025.
+- BigInt support in ContractSpec
+- Eix StrKey encoding for claimable balances
+- Extend InvokeHostFunction to accept any kind of address
+- Prepare for contract bindings
+
+## [2.1.1] - 04.Aug.2025.
+- add ContractSpec class for easy preparation of XdrSCVal args for invoking contract functions
+- update and improve soroban doc
+
+## [2.1.0] - 19.Jul.2025.
+- protocol 23 support
+
+## [2.0.1-beta] - 07.Jul.2025.
+- first release candidate for protocol 23 support
+
+## [2.0.0] - 15.May.2025.
+- improve soroban usability by adding SorobanClient and AssembledTransaction
+
+## [1.9.4] - 08.May.2025.
+- update eventsource implementation for newer Dart/Flutter environments
+
+## [1.9.3] - 04.Mar.2025.
+- extend SEP-09 support by adding multiple new kyc fields
+- link passkey kit for working with soroban smart wallets
+
+## [1.9.2] - 04.Dec.2024.
+- support for the SEP-12 endpoints get and post customer files
+- experimental soroban passkey support 
+
+## [1.9.1] - 25.Nov.2024.
+- include the changes from 1.9.1-beta
+- fix contractID setter in XdrHashIDPreimage
+
+## [1.9.1-beta] - 31.Oct.2024.
+- Improved Protocol 22 support backwards compatibility:
+- revert createdAt to int in soroban TransactionInfo (getTransactions)
+- make pagingToken in soroban EventInfo not nullable so it can still be used.
+- Improve ErrorResponse object to contain the http response
+
+## [1.9.0-beta] - 24.Oct.2024.
+- Protocol 22 support
+
+## [1.8.9] - 21.Oct.2024.
+- allow null values in account response for lastModifiedTime
+
+## [1.8.8] - 05.Oct.2024.
+- Improve and extend SEP-07 (UriScheme) support
+- Updated toml to ^0.16.0
+- Forwarded http client to EventSource
+- minor fixes
+
+## [1.8.7] - 05.Sep.2024.
+- Add Soroban Contract Parser
+- contract spec xdr fixes
+
+## [1.8.6] - 19.Aug.2024.
+- SEP-06: allow extra fields in deposit and withdraw request
+- SEP-06: add userActionRequired by field in transaction response
+- SEP-12: null safety improvements
+- SEP-24: add userActionRequired by field in transaction response
+
+## [1.8.5] - 09.Aug.2024.
+- Update for Horizon API historical data changes
+
+## [1.8.4] - 25.Jul.2024.
+- add: submit async transactions (Horizon v2.31.0)
+- soroban: add getTransactions, getFeeStats, getVersionInfo (RPC v21.4.0)
+- sep12: add transaction_id to get and put customer
+- sep: allow custom request headers
+- improve submit tx timeout response handling
+
+## [1.8.3] - 16.Jul.2024.
+- improve request headers handling
+- change sequence number from int to BigInt (web issue)
+
+## [1.8.2] - 1.Jul.2024.
+- null safety improvements
+- add support for large amounts on web
+
+## [1.8.1] - 6.Jun.2024.
+- soroban improvements
+- add soroban support to txRep (sep-11)
+
+## [1.8.0] - 13.May.2024.
+- add protocol 21 support
+
+## [1.7.8] - 29.Apr.2024.
+- update Soroban RPC args for sendTransaction and getTransaction
+- add optional httpClient Parameter for StellarSDK 
+
+## [1.7.7] - 24.Apr.2024.
+- add SEP-08 support
+- improve SEP-06 support
+
 ## [1.7.6] - 08.Apr.2024.
 - update SEP-01 currency fields: add contract field
 - improve streams in the request builders

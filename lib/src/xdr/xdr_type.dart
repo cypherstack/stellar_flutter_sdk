@@ -3,6 +3,8 @@
 // found in the LICENSE file.
 
 import "dart:typed_data";
+import 'package:stellar_flutter_sdk/src/key_pair.dart';
+
 import 'xdr_data_io.dart';
 
 class XdrInt32 {
@@ -28,12 +30,28 @@ class XdrInt64 {
   int get int64 => this._int64;
   set int64(int value) => this._int64 = value;
 
-  static encode(XdrDataOutputStream stream, XdrInt64? encodedInt64) {
-    stream.writeLong(encodedInt64!.int64);
+  static encode(XdrDataOutputStream stream, XdrInt64 encodedInt64) {
+    stream.writeLong(encodedInt64.int64);
   }
 
   static XdrInt64 decode(XdrDataInputStream stream) {
     return XdrInt64(stream.readLong());
+  }
+}
+
+class XdrBigInt64 {
+  XdrBigInt64(this._bigInt);
+
+  BigInt _bigInt;
+  BigInt get bigInt => this._bigInt;
+  set bigInt(BigInt value) => this._bigInt = value;
+
+  static encode(XdrDataOutputStream stream, XdrBigInt64 encodedInt64) {
+    stream.writeBigInt64(encodedInt64.bigInt);
+  }
+
+  static XdrBigInt64 decode(XdrDataInputStream stream) {
+    return XdrBigInt64(stream.readBigInt64());
   }
 }
 
@@ -44,8 +62,8 @@ class XdrUint32 {
   int get uint32 => this._uint32;
   set uint32(int value) => this._uint32 = value;
 
-  static encode(XdrDataOutputStream stream, XdrUint32? encodedUint32) {
-    stream.writeInt(encodedUint32!.uint32);
+  static encode(XdrDataOutputStream stream, XdrUint32 encodedUint32) {
+    stream.writeInt(encodedUint32.uint32);
   }
 
   static XdrUint32 decode(XdrDataInputStream stream) {
@@ -76,8 +94,8 @@ class XdrUint256 {
   Uint8List get uint256 => this._uint256;
   set uint256(Uint8List value) => this._uint256 = value;
 
-  static encode(XdrDataOutputStream stream, XdrUint256? encodedUint256) {
-    stream.write(encodedUint256!.uint256);
+  static encode(XdrDataOutputStream stream, XdrUint256 encodedUint256) {
+    stream.write(encodedUint256.uint256);
   }
 
   static XdrUint256 decode(XdrDataInputStream stream) {
@@ -93,8 +111,8 @@ class XdrString32 {
   String get string32 => this._string32;
   set string32(String value) => this._string32 = value;
 
-  static encode(XdrDataOutputStream stream, XdrString32? encodedString32) {
-    stream.writeString(encodedString32!.string32);
+  static encode(XdrDataOutputStream stream, XdrString32 encodedString32) {
+    stream.writeString(encodedString32.string32);
   }
 
   static XdrString32 decode(XdrDataInputStream stream) {
@@ -278,7 +296,7 @@ class XdrPublicKey {
     stream.writeInt(encodedPublicKey.getDiscriminant().value);
     switch (encodedPublicKey.getDiscriminant()) {
       case XdrPublicKeyType.PUBLIC_KEY_TYPE_ED25519:
-        XdrUint256.encode(stream, encodedPublicKey._ed25519);
+        XdrUint256.encode(stream, encodedPublicKey._ed25519!);
         break;
     }
   }
@@ -292,6 +310,13 @@ class XdrPublicKey {
         break;
     }
     return decodedPublicKey;
+  }
+
+  static XdrPublicKey forAccountId(String accountId) {
+    var keyPair = KeyPair.fromAccountId(accountId);
+    var pk = XdrPublicKey(XdrPublicKeyType.PUBLIC_KEY_TYPE_ED25519);
+    pk.setEd25519(XdrUint256(keyPair.publicKey));
+    return pk;
   }
 }
 

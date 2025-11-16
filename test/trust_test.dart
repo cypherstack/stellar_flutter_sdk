@@ -6,7 +6,10 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 import 'tests_util.dart';
 
 void main() {
-  StellarSDK sdk = StellarSDK.TESTNET;
+  String testOn = 'testnet'; //'futurenet';
+  StellarSDK sdk =
+      testOn == 'testnet' ? StellarSDK.TESTNET : StellarSDK.FUTURENET;
+  Network network = testOn == 'testnet' ? Network.TESTNET : Network.FUTURENET;
 
   test('change trust test', () async {
     KeyPair issuerKeipair = KeyPair.random();
@@ -15,22 +18,32 @@ void main() {
     String issuerAccountId = issuerKeipair.accountId;
     String trustorAccountId = trustorKeipair.accountId;
 
-    await FriendBot.fundTestAccount(trustorAccountId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(trustorAccountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(trustorAccountId);
+    }
 
-    AccountResponse trustorAccount = await sdk.accounts.account(trustorAccountId);
-    CreateAccountOperationBuilder caob = CreateAccountOperationBuilder(issuerAccountId, "10");
-    Transaction transaction = TransactionBuilder(trustorAccount).addOperation(caob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    AccountResponse trustorAccount =
+        await sdk.accounts.account(trustorAccountId);
+    CreateAccountOperationBuilder caob =
+        CreateAccountOperationBuilder(issuerAccountId, "10");
+    Transaction transaction =
+        TransactionBuilder(trustorAccount).addOperation(caob.build()).build();
+    transaction.sign(trustorKeipair, network);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
 
     String assetCode = "ASTRO";
     Asset astroDollar = AssetTypeCreditAlphaNum12(assetCode, issuerAccountId);
 
     String limit = "10000";
-    ChangeTrustOperationBuilder ctob = ChangeTrustOperationBuilder(astroDollar, limit);
-    transaction = TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    ChangeTrustOperationBuilder ctob =
+        ChangeTrustOperationBuilder(astroDollar, limit);
+    transaction =
+        TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
+    transaction.sign(trustorKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -50,8 +63,9 @@ void main() {
     // update trustline, change limit.
     limit = "40000";
     ctob = ChangeTrustOperationBuilder(astroDollar, limit);
-    transaction = TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    transaction =
+        TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
+    transaction.sign(trustorKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -71,8 +85,9 @@ void main() {
     // delete trustline.
     limit = "0";
     ctob = ChangeTrustOperationBuilder(astroDollar, limit);
-    transaction = TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    transaction =
+        TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
+    transaction.sign(trustorKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -87,6 +102,46 @@ void main() {
       }
     }
     assert(!found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage =
+        await sdk.operations.forAccount(trustorAccountId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(trustorAccountId).execute();
+    assert(effectsPage.records.isNotEmpty);
+  });
+
+  test('test max trust amount', () async {
+    final issuerAccountId = KeyPair.random().accountId;
+    final trustingKeyPair = KeyPair.random();
+    final trustingAccountId = trustingKeyPair.accountId;
+
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(issuerAccountId);
+      await FriendBot.fundTestAccount(trustingAccountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(issuerAccountId);
+      await FuturenetFriendBot.fundTestAccount(trustingAccountId);
+    }
+
+    final trustingAccount = await sdk.accounts.account(trustingAccountId);
+
+    final myAsset = AssetTypeCreditAlphaNum4('IOM', issuerAccountId);
+
+    final changeTrustOp = ChangeTrustOperationBuilder(
+            myAsset, ChangeTrustOperationBuilder.MAX_LIMIT)
+        .build();
+
+    final transaction = new TransactionBuilder(trustingAccount)
+        .addOperation(changeTrustOp)
+        .build();
+
+    transaction.sign(trustingKeyPair, network);
+
+    print('TX XDR: ${transaction.toEnvelopeXdrBase64()}');
+
+    final response = await sdk.submitTransaction(transaction);
+    assert(response.success);
   });
 
   test('allow trust test', () async {
@@ -96,21 +151,30 @@ void main() {
     String issuerAccountId = issuerKeipair.accountId;
     String trustorAccountId = trustorKeipair.accountId;
 
-    await FriendBot.fundTestAccount(trustorAccountId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(trustorAccountId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(trustorAccountId);
+    }
 
-    AccountResponse trustorAccount = await sdk.accounts.account(trustorAccountId);
-    CreateAccountOperationBuilder caob = CreateAccountOperationBuilder(issuerAccountId, "10");
-    Transaction transaction = TransactionBuilder(trustorAccount).addOperation(caob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
-    SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+    AccountResponse trustorAccount =
+        await sdk.accounts.account(trustorAccountId);
+    CreateAccountOperationBuilder caob =
+        CreateAccountOperationBuilder(issuerAccountId, "10");
+    Transaction transaction =
+        TransactionBuilder(trustorAccount).addOperation(caob.build()).build();
+    transaction.sign(trustorKeipair, network);
+    SubmitTransactionResponse response =
+        await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     AccountResponse issuerAccount = await sdk.accounts.account(issuerAccountId);
     SetOptionsOperationBuilder sopb = SetOptionsOperationBuilder();
     sopb.setSetFlags(3); // Auth required, auth revocable
-    transaction = TransactionBuilder(issuerAccount).addOperation(sopb.build()).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction =
+        TransactionBuilder(issuerAccount).addOperation(sopb.build()).build();
+    transaction.sign(issuerKeipair, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
@@ -123,9 +187,11 @@ void main() {
     Asset astroDollar = AssetTypeCreditAlphaNum12(assetCode, issuerAccountId);
 
     String limit = "10000";
-    ChangeTrustOperationBuilder ctob = ChangeTrustOperationBuilder(astroDollar, limit);
-    transaction = TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    ChangeTrustOperationBuilder ctob =
+        ChangeTrustOperationBuilder(astroDollar, limit);
+    transaction =
+        TransactionBuilder(trustorAccount).addOperation(ctob.build()).build();
+    transaction.sign(trustorKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -142,18 +208,20 @@ void main() {
     }
     assert(found);
 
-    PaymentOperation po = PaymentOperationBuilder(trustorAccountId, astroDollar, "100").build();
+    PaymentOperation po =
+        PaymentOperationBuilder(trustorAccountId, astroDollar, "100").build();
     transaction = TransactionBuilder(issuerAccount).addOperation(po).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(!response.success); // not authorized.
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     AllowTrustOperation aop =
-        AllowTrustOperationBuilder(trustorAccountId, assetCode, 1).build(); // authorize
+        AllowTrustOperationBuilder(trustorAccountId, assetCode, 1)
+            .build(); // authorize
     transaction = TransactionBuilder(issuerAccount).addOperation(aop).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -161,7 +229,7 @@ void main() {
 
     po = PaymentOperationBuilder(trustorAccountId, astroDollar, "100").build();
     transaction = TransactionBuilder(issuerAccount).addOperation(po).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success); // authorized.
@@ -171,30 +239,33 @@ void main() {
     String price = "0.5";
 
     CreatePassiveSellOfferOperation cpso =
-        CreatePassiveSellOfferOperationBuilder(astroDollar, Asset.NATIVE, amountSelling, price)
+        CreatePassiveSellOfferOperationBuilder(
+                astroDollar, Asset.NATIVE, amountSelling, price)
             .build();
     transaction = TransactionBuilder(trustorAccount).addOperation(cpso).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    transaction.sign(trustorKeipair, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
-    List<OfferResponse>? offers = (await sdk.offers.forAccount(trustorAccountId).execute()).records;
-    assert(offers!.length == 1);
-    OfferResponse offer = offers!.first;
+    List<OfferResponse>? offers =
+        (await sdk.offers.forAccount(trustorAccountId).execute()).records;
+    assert(offers.length == 1);
+    OfferResponse offer = offers.first;
     assert(offer.buying == Asset.NATIVE);
     assert(offer.selling == astroDollar);
 
-    aop = AllowTrustOperationBuilder(trustorAccountId, assetCode, 0).build(); // authorize
+    aop = AllowTrustOperationBuilder(trustorAccountId, assetCode, 0)
+        .build(); // authorize
     transaction = TransactionBuilder(issuerAccount).addOperation(aop).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     offers = (await sdk.offers.forAccount(trustorAccountId).execute()).records;
-    assert(offers!.length == 0);
+    assert(offers.length == 0);
 
     trustorAccount = await sdk.accounts.account(trustorAccountId);
     found = false;
@@ -207,41 +278,55 @@ void main() {
     }
     assert(found);
 
-    aop = AllowTrustOperationBuilder(trustorAccountId, assetCode, 1).build(); // authorize
+    aop = AllowTrustOperationBuilder(trustorAccountId, assetCode, 1)
+        .build(); // authorize
     transaction = TransactionBuilder(issuerAccount).addOperation(aop).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
-    cpso = CreatePassiveSellOfferOperationBuilder(astroDollar, Asset.NATIVE, amountSelling, price)
+    cpso = CreatePassiveSellOfferOperationBuilder(
+            astroDollar, Asset.NATIVE, amountSelling, price)
         .build();
     transaction = TransactionBuilder(trustorAccount).addOperation(cpso).build();
-    transaction.sign(trustorKeipair, Network.TESTNET);
+    transaction.sign(trustorKeipair, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     offers = (await sdk.offers.forAccount(trustorAccountId).execute()).records;
-    assert(offers!.length == 1);
+    assert(offers.length == 1);
 
     aop = AllowTrustOperationBuilder(trustorAccountId, assetCode, 2)
         .build(); // authorized to maintain liabilities.
     transaction = TransactionBuilder(issuerAccount).addOperation(aop).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
 
     offers = (await sdk.offers.forAccount(trustorAccountId).execute()).records;
-    assert(offers!.length == 1);
+    assert(offers.length == 1);
 
     po = PaymentOperationBuilder(trustorAccountId, astroDollar, "100").build();
     transaction = TransactionBuilder(issuerAccount).addOperation(po).build();
-    transaction.sign(issuerKeipair, Network.TESTNET);
+    transaction.sign(issuerKeipair, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(!response.success); // is not authorized for new funds
     TestUtils.resultDeAndEncodingTest(transaction, response);
+
+    // test operation & effects responses can be parsed
+    var operationsPage =
+        await sdk.operations.forAccount(trustorAccountId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(trustorAccountId).execute();
+    assert(effectsPage.records.isNotEmpty);
+
+    operationsPage = await sdk.operations.forAccount(issuerAccountId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(issuerAccountId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 }

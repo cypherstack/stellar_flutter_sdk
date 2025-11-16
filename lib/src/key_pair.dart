@@ -15,68 +15,279 @@ import 'xdr/xdr_type.dart';
 import 'xdr/xdr_account.dart';
 import 'xdr/xdr_data_entry.dart';
 import 'package:collection/collection.dart';
+import 'constants/stellar_protocol_constants.dart';
+import 'constants/bit_constants.dart';
 
+/// Version byte constants for different Stellar address types.
+///
+/// Each Stellar address type (account IDs, seeds, contracts, etc.) uses a specific
+/// version byte prefix that determines the first character of the encoded string.
+/// These version bytes ensure that different address types cannot be confused with
+/// each other and enable validation of address formats.
+///
+/// Address prefixes:
+/// - G: Standard account ID (ACCOUNT_ID)
+/// - M: Muxed account ID (MUXED_ACCOUNT_ID)
+/// - S: Secret seed/private key (SEED)
+/// - T: Pre-authorized transaction hash (PRE_AUTH_TX)
+/// - X: SHA256 hash for hash-x signers (SHA256_HASH)
+/// - P: Signed payload signer (SIGNED_PAYLOAD)
+/// - C: Smart contract ID (CONTRACT_ID)
+/// - L: Liquidity pool ID (LIQUIDITY_POOL)
+/// - B: Claimable balance ID (CLAIMABLE_BALANCE)
+///
+/// Example usage:
+/// ```dart
+/// // Encoding a public key to an account ID (G...)
+/// String accountId = StrKey.encodeCheck(VersionByte.ACCOUNT_ID, publicKeyBytes);
+///
+/// // Encoding a secret seed (S...)
+/// String secretSeed = StrKey.encodeCheck(VersionByte.SEED, secretSeedBytes);
+/// ```
+///
+/// See also:
+/// - [StrKey] for encoding and decoding Stellar addresses
+/// - [KeyPair] for working with keypairs and account IDs
 class VersionByte {
   final _value;
 
   const VersionByte._internal(this._value);
 
+  /// Returns a string representation of this instance for debugging.
+  @override
   toString() => 'VersionByte.$_value';
 
+  /// Creates a version byte with the specified value for Stellar address encoding.
   VersionByte(this._value);
 
+  /// Returns the internal version byte value for address encoding.
   getValue() => this._value;
 
-  static const ACCOUNT_ID = const VersionByte._internal((6 << 3)); // G
-  static const MUXED_ACCOUNT_ID = const VersionByte._internal((12 << 3)); // M
-  static const SEED = const VersionByte._internal((18 << 3)); // S
-  static const PRE_AUTH_TX = const VersionByte._internal((19 << 3)); // T
-  static const SHA256_HASH = const VersionByte._internal((23 << 3)); // X
-  static const SIGNED_PAYLOAD = const VersionByte._internal((15 << 3)); // P
-  static const CONTRACT_ID = const VersionByte._internal((2 << 3)); // C
+  /// Version byte for standard account IDs (G...).
+  static const ACCOUNT_ID = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_ACCOUNT_ID);
+
+  /// Version byte for muxed account IDs (M...).
+  static const MUXED_ACCOUNT_ID = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_MUXED_ACCOUNT);
+
+  /// Version byte for secret seeds/private keys (S...).
+  static const SEED = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_SEED);
+
+  /// Version byte for pre-authorized transaction hashes (T...).
+  static const PRE_AUTH_TX = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_PRE_AUTH_TX);
+
+  /// Version byte for SHA256 hash signers (X...).
+  static const SHA256_HASH = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_SHA256_HASH);
+
+  /// Version byte for signed payload signers (P...).
+  static const SIGNED_PAYLOAD = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_SIGNED_PAYLOAD);
+
+  /// Version byte for smart contract IDs (C...).
+  static const CONTRACT_ID = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_CONTRACT_ID);
+
+  /// Version byte for liquidity pool IDs (L...).
+  static const LIQUIDITY_POOL = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_LIQUIDITY_POOL);
+
+  /// Version byte for claimable balance IDs (B...).
+  static const CLAIMABLE_BALANCE = const VersionByte._internal(StellarProtocolConstants.VERSION_BYTE_CLAIMABLE_BALANCE);
 }
 
+/// Provides encoding and decoding for Stellar strkey addresses.
+///
+/// StrKey is responsible for converting between binary data and the
+/// human-readable string representations used throughout Stellar. All
+/// Stellar addresses use a strkey format with checksums to prevent
+/// errors and version bytes to identify the address type.
+///
+/// Supported address types:
+/// - Account IDs (G...): Standard Stellar accounts
+/// - Muxed Account IDs (M...): Multiplexed accounts for payment routing
+/// - Secret Seeds (S...): Private keys for signing
+/// - Pre-authorized Transaction (T...): Pre-authorized transaction hashes
+/// - SHA256 Hash (X...): Hash for hash-x signers
+/// - Signed Payload (P...): Signed payload signers (CAP-40)
+/// - Contract IDs (C...): Soroban smart contracts
+/// - Liquidity Pool IDs (L...): AMM liquidity pools
+/// - Claimable Balance IDs (B...): Claimable balance identifiers
+///
+/// All encoding/decoding operations include CRC16 checksum verification
+/// to detect transcription errors.
+///
+/// Example:
+/// ```dart
+/// // Encode a public key to account ID
+/// Uint8List publicKey = myKeyPair.publicKey;
+/// String accountId = StrKey.encodeStellarAccountId(publicKey);
+///
+/// // Decode an account ID back to bytes
+/// Uint8List decoded = StrKey.decodeStellarAccountId(accountId);
+///
+/// // Validate an address
+/// bool isValid = StrKey.isValidStellarAccountId("GBRPYHIL...");
+///
+/// // Work with contract IDs
+/// String contractId = StrKey.encodeContractId(contractBytes);
+/// bool validContract = StrKey.isValidContractId(contractId);
+/// ```
+///
+/// See also:
+/// - [KeyPair] for generating and managing keypairs
+/// - [VersionByte] for address type prefixes
+/// - [Stellar SEP-0023](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0023.md) for strkey specification
 class StrKey {
+  /// Encodes [data] to strkey account id (G...).
   static String encodeStellarAccountId(Uint8List data) {
     return encodeCheck(VersionByte.ACCOUNT_ID, data);
   }
 
-  static Uint8List decodeStellarAccountId(String data) {
-    return decodeCheck(VersionByte.ACCOUNT_ID, data);
+  /// Decodes strkey [accountId] (G...) to raw data.
+  static Uint8List decodeStellarAccountId(String accountId) {
+    return decodeCheck(VersionByte.ACCOUNT_ID, accountId);
   }
 
+  /// Checks if the given [accountId] is a valid stellar account id.
+  /// Must start with "G". If it starts with "M" use [isValidStellarMuxedAccountId].
+  static bool isValidStellarAccountId(String accountId) {
+    if (accountId.length != StellarProtocolConstants.STRKEY_ACCOUNT_ID_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeStellarAccountId(accountId);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+    if (decoded.length != StellarProtocolConstants.ED25519_PUBLIC_KEY_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes [data] to strkey muxed account id (M...).
   static String encodeStellarMuxedAccountId(Uint8List data) {
     return encodeCheck(VersionByte.MUXED_ACCOUNT_ID, data);
   }
 
-  static Uint8List decodeStellarMuxedAccountId(String data) {
-    return decodeCheck(VersionByte.MUXED_ACCOUNT_ID, data);
+  /// Decodes strkey muxed [accountId] (M...) to raw data.
+  static Uint8List decodeStellarMuxedAccountId(String accountId) {
+    return decodeCheck(VersionByte.MUXED_ACCOUNT_ID, accountId);
   }
 
+  /// Checks if the given [accountId] is a valid stellar muxed account id.
+  /// Must start with "M". If it starts with "G" use [isValidStellarAccountId].
+  static bool isValidStellarMuxedAccountId(String accountId) {
+    if (accountId.length != StellarProtocolConstants.STRKEY_MUXED_ACCOUNT_ID_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeStellarMuxedAccountId(accountId);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+
+    if (decoded.length != StellarProtocolConstants.MUXED_ACCOUNT_DECODED_LENGTH) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes [data] to strkey secret seed (S...).
   static String encodeStellarSecretSeed(Uint8List data) {
     return encodeCheck(VersionByte.SEED, data);
   }
 
-  static Uint8List decodeStellarSecretSeed(String data) {
-    return decodeCheck(VersionByte.SEED, data);
+  /// Decodes strkey [secretSeed] (S...) to raw data.
+  static Uint8List decodeStellarSecretSeed(String secretSeed) {
+    return decodeCheck(VersionByte.SEED, secretSeed);
   }
 
+  /// Checks if the given [secretSeed] is a valid stellar secret seed.
+  /// Must start with "S".
+  static bool isValidStellarSecretSeed(String secretSeed) {
+    if (secretSeed.length != StellarProtocolConstants.STRKEY_SECRET_SEED_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeStellarSecretSeed(secretSeed);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+
+    if (decoded.length != StellarProtocolConstants.ED25519_PRIVATE_KEY_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes [data] to strkey preAuthTx (T...).
   static String encodePreAuthTx(Uint8List data) {
     return encodeCheck(VersionByte.PRE_AUTH_TX, data);
   }
 
-  static Uint8List decodePreAuthTx(String data) {
-    return decodeCheck(VersionByte.PRE_AUTH_TX, data);
+  /// Decodes strkey [secretSeed] (S...) to raw data.
+  static Uint8List decodePreAuthTx(String preAuthTx) {
+    return decodeCheck(VersionByte.PRE_AUTH_TX, preAuthTx);
   }
 
+  /// Checks if the given [preAuthTx] is a valid strkey PreAuthTx.
+  /// Must start with "T".
+  static bool isValidPreAuthTx(String preAuthTx) {
+    if (preAuthTx.length != StellarProtocolConstants.STRKEY_PRE_AUTH_TX_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodePreAuthTx(preAuthTx);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+
+    if (decoded.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes [data] to strkey sha256 hash (X...).
   static String encodeSha256Hash(Uint8List data) {
     return encodeCheck(VersionByte.SHA256_HASH, data);
   }
 
-  static Uint8List decodeSha256Hash(String data) {
-    return decodeCheck(VersionByte.SHA256_HASH, data);
+  /// Decodes strkey [sha256Hash] (X...) to raw data.
+  static Uint8List decodeSha256Hash(String sha256Hash) {
+    return decodeCheck(VersionByte.SHA256_HASH, sha256Hash);
   }
 
+  /// Checks if the given [sha256Hash] is a valid strkey sha256 hash.
+  /// Must start with "X".
+  static bool isValidSha256Hash(String sha256Hash) {
+    if (sha256Hash.length != StellarProtocolConstants.STRKEY_SHA256_HASH_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeSha256Hash(sha256Hash);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+    if (decoded.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes [signedPayloadSigner] to strkey signed payload (P...).
   static String encodeSignedPayload(SignedPayloadSigner signedPayloadSigner) {
     XdrDataValue payloadDataValue =
         new XdrDataValue(signedPayloadSigner.payload);
@@ -92,6 +303,7 @@ class StrKey {
         VersionByte.SIGNED_PAYLOAD, xdrOutputStream.data.toUint8List());
   }
 
+  /// Encodes [xdrPayloadSigner] to strkey signed payload (P...).
   static String encodeXdrSignedPayload(XdrSignedPayload xdrPayloadSigner) {
     var xdrOutputStream = XdrDataOutputStream();
     XdrSignedPayload.encode(xdrOutputStream, xdrPayloadSigner);
@@ -99,8 +311,10 @@ class StrKey {
         VersionByte.SIGNED_PAYLOAD, xdrOutputStream.data.toUint8List());
   }
 
-  static SignedPayloadSigner decodeSignedPayload(String data) {
-    Uint8List signedPayloadRaw = decodeCheck(VersionByte.SIGNED_PAYLOAD, data);
+  /// Decodes strkey [signedPayload] (P...) to [SignedPayloadSigner].
+  static SignedPayloadSigner decodeSignedPayload(String signedPayload) {
+    Uint8List signedPayloadRaw =
+        decodeCheck(VersionByte.SIGNED_PAYLOAD, signedPayload);
     XdrSignedPayload xdrPayloadSigner =
         XdrSignedPayload.decode(XdrDataInputStream(signedPayloadRaw));
 
@@ -109,27 +323,176 @@ class StrKey {
     return result;
   }
 
-  static XdrSignedPayload decodeXdrSignedPayload(String data) {
-    Uint8List signedPayloadRaw = decodeCheck(VersionByte.SIGNED_PAYLOAD, data);
+  /// Decodes strkey [signedPayload] (P...) to [XdrSignedPayload].
+  static XdrSignedPayload decodeXdrSignedPayload(String signedPayload) {
+    Uint8List signedPayloadRaw =
+        decodeCheck(VersionByte.SIGNED_PAYLOAD, signedPayload);
     return XdrSignedPayload.decode(XdrDataInputStream(signedPayloadRaw));
   }
 
+  /// Checks if the given str key [signedPayload] (P...) is a valid signed payload.
+  /// Must start with "P".
+  static bool isValidSignedPayload(String signedPayload) {
+    if (signedPayload.length < StellarProtocolConstants.STRKEY_SIGNED_PAYLOAD_MIN_LENGTH ||
+        signedPayload.length > StellarProtocolConstants.STRKEY_SIGNED_PAYLOAD_MAX_LENGTH) {
+      return false;
+    }
+    try {
+      decodeSignedPayload(signedPayload);
+      return true;
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+  }
+
+  /// Encodes [data] to strkey contract id (C...).
   static String encodeContractId(Uint8List data) {
     return encodeCheck(VersionByte.CONTRACT_ID, data);
   }
 
-  static String encodeContractIdHex(String contractId) {
-    return encodeCheck(VersionByte.CONTRACT_ID, Util.hexToBytes(contractId));
+  /// Encodes hex [contractIdHex] to strkey contract id (C...).
+  static String encodeContractIdHex(String contractIdHex) {
+    return encodeCheck(VersionByte.CONTRACT_ID, Util.hexToBytes(contractIdHex));
   }
 
-  static Uint8List decodeContractId(String data) {
-    return decodeCheck(VersionByte.CONTRACT_ID, data);
+  /// Decodes strkey [contractId] (C...) to raw data.
+  static Uint8List decodeContractId(String contractId) {
+    return decodeCheck(VersionByte.CONTRACT_ID, contractId);
   }
 
-  static String decodeContractIdHex(String data) {
-    return Util.bytesToHex(decodeCheck(VersionByte.CONTRACT_ID, data));
+  /// Checks if the given [contractId] is a valid soroban contract id.
+  /// Must start with "C".
+  static bool isValidContractId(String contractId) {
+    if (contractId.length != StellarProtocolConstants.STRKEY_CONTRACT_ID_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeContractId(contractId);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+    if (decoded.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
   }
 
+  /// Checks if the given [contractIdHex] is a valid soroban contract id.
+  /// Must be in hex format.
+  static bool isValidContractIdHex(String contractIdHex) {
+    try {
+      decodeContractIdHex(contractIdHex);
+      return true;
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+  }
+
+  /// Decodes [strKeyContractId] (C...) to raw bytes and returns the
+  /// hex representation of the raw bytes.
+  static String decodeContractIdHex(String strKeyContractId) {
+    return Util.bytesToHex(
+        decodeCheck(VersionByte.CONTRACT_ID, strKeyContractId));
+  }
+
+  /// Encodes raw [data] to strkey claimable balance (B...).
+  static String encodeClaimableBalanceId(Uint8List data) {
+    if (data.length == StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      // type is missing so let's append it
+      return encodeCheck(VersionByte.CLAIMABLE_BALANCE, Uint8List.fromList([0, ...data]));
+    }
+    return encodeCheck(VersionByte.CLAIMABLE_BALANCE, data);
+  }
+
+  /// Encodes hex [claimableBalanceIdHex] to strkey claimable balance (B...).
+  static String encodeClaimableBalanceIdHex(String claimableBalanceIdHex) {
+    return encodeClaimableBalanceId(Util.hexToBytes(claimableBalanceIdHex));
+  }
+
+  /// Decodes [claimableBalanceId] claimable balance id (B...) to raw data.
+  static Uint8List decodeClaimableBalanceId(String claimableBalanceId) {
+    return decodeCheck(VersionByte.CLAIMABLE_BALANCE, claimableBalanceId);
+  }
+
+  /// Checks validity of alleged [claimableBalanceId] (B...) strkey address.
+  static bool isValidClaimableBalanceId(String claimableBalanceId) {
+    if (claimableBalanceId.length != StellarProtocolConstants.STRKEY_CLAIMABLE_BALANCE_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeClaimableBalanceId(claimableBalanceId);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+    if (decoded.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES + 1) {
+      // +1 byte for discriminant
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes raw [data] to strkey liquidity pool (L...).
+  static String encodeLiquidityPoolId(Uint8List data) {
+    return encodeCheck(VersionByte.LIQUIDITY_POOL, data);
+  }
+
+  /// Encodes hex [liquidityPoolIdHex] to strkey liquidity pool (L...).
+  static String encodeLiquidityPoolIdHex(String liquidityPoolIdHex) {
+    return encodeCheck(
+        VersionByte.LIQUIDITY_POOL, Util.hexToBytes(liquidityPoolIdHex));
+  }
+
+  /// Decodes [liquidityPoolId] liquidity pool id (L...) to raw data.
+  static Uint8List decodeLiquidityPoolId(String liquidityPoolId) {
+    return decodeCheck(VersionByte.LIQUIDITY_POOL, liquidityPoolId);
+  }
+
+  /// Checks validity of alleged [liquidityPoolId] (L...) strkey address.
+  static bool isValidLiquidityPoolId(String liquidityPoolId) {
+    if (liquidityPoolId.length != StellarProtocolConstants.STRKEY_LIQUIDITY_POOL_LENGTH) {
+      return false;
+    }
+    Uint8List decoded;
+    try {
+      decoded = decodeLiquidityPoolId(liquidityPoolId);
+    } on Exception catch (_) {
+      return false;
+    } on Error catch (_) {
+      return false;
+    }
+    if (decoded.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Encodes binary data to a strkey address with checksum.
+  ///
+  /// This is the core encoding method used by all strkey encoding functions.
+  /// It prepends the version byte, calculates a CRC16 checksum, and encodes
+  /// the result using Base32.
+  ///
+  /// Parameters:
+  /// - [versionByte]: The version byte identifying the address type
+  /// - [data]: The binary data to encode
+  ///
+  /// Returns: Base32-encoded strkey address with checksum
+  ///
+  /// Example:
+  /// ```dart
+  /// Uint8List publicKey = keyPair.publicKey;
+  /// String accountId = StrKey.encodeCheck(VersionByte.ACCOUNT_ID, publicKey);
+  /// ```
   static String encodeCheck(VersionByte versionByte, Uint8List data) {
     List<int> output = [];
     output.add(versionByte.getValue());
@@ -145,6 +508,28 @@ class StrKey {
     return charsEncoded;
   }
 
+  /// Decodes a strkey address and verifies its checksum.
+  ///
+  /// This is the core decoding method used by all strkey decoding functions.
+  /// It verifies the Base32 encoding, version byte, and CRC16 checksum before
+  /// returning the decoded data.
+  ///
+  /// Parameters:
+  /// - [versionByte]: Expected version byte for validation
+  /// - [encData]: The strkey-encoded address to decode
+  ///
+  /// Returns: Decoded binary data
+  ///
+  /// Throws:
+  /// - [FormatException]: If encoding, version byte, or checksum is invalid
+  ///
+  /// Example:
+  /// ```dart
+  /// Uint8List publicKey = StrKey.decodeCheck(
+  ///   VersionByte.ACCOUNT_ID,
+  ///   "GBRPYHIL..."
+  /// );
+  /// ```
   static Uint8List decodeCheck(VersionByte versionByte, String encData) {
     Uint8List decoded = Base32.decode(encData);
     int decodedVersionByte = decoded[0];
@@ -154,6 +539,10 @@ class StrKey {
         Uint8List.fromList(payload.getRange(1, payload.length).toList());
     Uint8List checksum = Uint8List.fromList(
         decoded.getRange(decoded.length - 2, decoded.length).toList());
+
+    if (encData != Base32.encode(decoded)) {
+      throw new FormatException("Invalid encoded string");
+    }
 
     if (decodedVersionByte != versionByte.getValue()) {
       throw new FormatException("Version byte is invalid");
@@ -168,21 +557,39 @@ class StrKey {
     return data;
   }
 
+  /// Calculates the CRC16 checksum for strkey encoding.
+  ///
+  /// Computes a 2-byte CRC16 checksum used to verify the integrity
+  /// of strkey addresses. The checksum helps detect transcription
+  /// errors when addresses are manually copied or typed.
+  ///
+  /// This uses the CRC16-XMODEM algorithm with polynomial 0x1021.
+  ///
+  /// Parameters:
+  /// - [bytes]: The data to checksum (version byte + payload)
+  ///
+  /// Returns: 2-byte checksum in little-endian format
+  ///
+  /// Example:
+  /// ```dart
+  /// Uint8List data = Uint8List.fromList([0x30, ...]);
+  /// Uint8List checksum = StrKey.calculateChecksum(data);
+  /// ```
   static Uint8List calculateChecksum(Uint8List bytes) {
-    fixNum.Int32 crc = fixNum.Int32(0x0000);
+    fixNum.Int32 crc = fixNum.Int32(BitConstants.CRC16_INITIAL);
     int count = bytes.length;
     int i = 0;
     fixNum.Int32 code;
 
     while (count > 0) {
-      code = crc.shiftRightUnsigned(8) & 0xFF;
-      code ^= bytes[i++] & 0xFF;
+      code = crc.shiftRightUnsigned(8) & BitConstants.BYTE_MASK;
+      code ^= bytes[i++] & BitConstants.BYTE_MASK;
       code ^= code.shiftRightUnsigned(4);
-      crc = crc << 8 & 0xFFFF;
+      crc = crc << 8 & BitConstants.CRC16_MASK;
       crc ^= code;
-      code = code << 5 & 0xFFFF;
+      code = code << 5 & BitConstants.CRC16_MASK;
       crc ^= code;
-      code = code << 7 & 0xFFFF;
+      code = code << 7 & BitConstants.CRC16_MASK;
       crc ^= code;
       count--;
     }
@@ -192,12 +599,63 @@ class StrKey {
   }
 }
 
-/// Holds a Stellar keypair.
+/// Represents a Stellar Ed25519 keypair consisting of a public and optional private key.
+///
+/// A KeyPair is the fundamental cryptographic identity in Stellar. It consists of:
+/// - Public key (32 bytes): Used to derive the account ID (G... address)
+/// - Private key (64 bytes, optional): Used to sign transactions and authorize operations
+///
+/// Key management patterns:
+/// - Use [random] to generate a new keypair
+/// - Use [fromSecretSeed] to restore from a secret seed (S...)
+/// - Use [fromAccountId] to create a signing-incapable keypair for verification
+///
+/// Security considerations:
+/// - NEVER expose or log private keys or secret seeds
+/// - Store secret seeds securely (encrypted storage, hardware wallets, etc.)
+/// - Use [canSign] to verify a keypair has the private key before signing
+/// - Generate keypairs in a secure environment
+/// - Back up secret seeds safely - they cannot be recovered if lost
+///
+/// Example usage:
+/// ```dart
+/// // Generate a new random keypair
+/// KeyPair newKeyPair = KeyPair.random();
+/// print('Account ID: ${newKeyPair.accountId}'); // G...
+/// print('Secret Seed: ${newKeyPair.secretSeed}'); // S...
+///
+/// // Restore keypair from secret seed
+/// KeyPair restoredKeyPair = KeyPair.fromSecretSeed('SXXX...');
+///
+/// // Create verification-only keypair (no private key)
+/// KeyPair publicKeyPair = KeyPair.fromAccountId('GXXX...');
+/// print('Can sign: ${publicKeyPair.canSign()}'); // false
+///
+/// // Sign a transaction
+/// if (keyPair.canSign()) {
+///   transaction.sign(keyPair, Network.TESTNET);
+/// }
+/// ```
+///
+/// See also:
+/// - [Transaction.sign] for signing transactions
+/// - [StrKey] for address encoding/decoding
+/// - [Network] for network-specific signing
+/// - [Stellar developer docs](https://developers.stellar.org)
 class KeyPair {
   Uint8List _mPublicKey;
   Uint8List? _mPrivateKey;
 
-  /// Creates a new KeyPair from the given [publicKey] and [privateKey].
+  /// Creates a new KeyPair from raw public and private key bytes.
+  ///
+  /// Parameters:
+  /// - [_mPublicKey]: 32-byte Ed25519 public key
+  /// - [privateKey]: Optional 64-byte Ed25519 private key (signing key)
+  ///
+  /// Note: Most applications should use factory methods instead:
+  /// - [random] to generate new keypairs
+  /// - [fromSecretSeed] to restore from secret seed
+  /// - [fromAccountId] to create verification-only keypairs
   KeyPair(this._mPublicKey, Uint8List? privateKey) {
     _mPrivateKey = privateKey;
   }
@@ -262,9 +720,7 @@ class KeyPair {
         .getRange(publicKeyBytes.length - 4, publicKeyBytes.length)
         .toList());
 
-    XdrSignatureHint signatureHint = new XdrSignatureHint();
-    signatureHint.signatureHint = signatureHintBytes;
-    return signatureHint;
+    return new XdrSignatureHint(signatureHintBytes);
   }
 
   XdrMuxedAccount get xdrMuxedAccount {
@@ -288,15 +744,57 @@ class KeyPair {
     return signerKey;
   }
 
+  /// Creates a KeyPair from an XDR public key.
+  ///
+  /// Returns: Verification-only keypair (no private key)
   static KeyPair fromXdrPublicKey(XdrPublicKey key) {
     return KeyPair.fromPublicKey(key.getEd25519()!.uint256);
   }
 
+  /// Creates a KeyPair from an XDR account ID.
+  ///
+  /// Returns: Verification-only keypair (no private key)
+  static KeyPair fromXdrAccountId(XdrAccountID accountId) {
+    return KeyPair.fromPublicKey(accountId.accountID.getEd25519()!.uint256);
+  }
+
+  /// Creates a KeyPair from an XDR signer key.
+  ///
+  /// Returns: Verification-only keypair (no private key)
   static KeyPair fromXdrSignerKey(XdrSignerKey key) {
     return KeyPair.fromPublicKey(key.ed25519!.uint256);
   }
 
-  /// Sign the provided data with the keypair's private key [data].
+  /// Signs the provided data with this keypair's private key.
+  ///
+  /// Creates an Ed25519 signature over the provided [data] using this keypair's
+  /// private key. This method requires the keypair to have a private key
+  /// (check with [canSign] first).
+  ///
+  /// Parameters:
+  /// - [data]: The raw bytes to sign (typically a transaction hash)
+  ///
+  /// Returns: 64-byte Ed25519 signature as Uint8List.
+  ///
+  /// Throws:
+  /// - [Exception]: If the keypair does not contain a private key
+  ///
+  /// Example:
+  /// ```dart
+  /// KeyPair keyPair = KeyPair.fromSecretSeed(secretSeed);
+  /// Uint8List dataToSign = Uint8List.fromList([1, 2, 3, 4]);
+  /// Uint8List signature = keyPair.sign(dataToSign);
+  /// ```
+  ///
+  /// Security notes:
+  /// - Only sign data you trust and understand
+  /// - Signatures are deterministic for the same input
+  /// - Never sign arbitrary data from untrusted sources
+  ///
+  /// See also:
+  /// - [signDecorated] for creating decorated signatures for transactions
+  /// - [signPayloadDecorated] for signed payload signers (CAP-40)
+  /// - [verify] to verify signatures
   Uint8List sign(Uint8List data) {
     if (_mPrivateKey == null) {
       throw new Exception(
@@ -309,15 +807,13 @@ class KeyPair {
   }
 
   /// Sign the provided payload data for payload signer where the input is the data being signed.
-  /// Per the <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0040.md#signature-hint" CAP-40 Signature spec</a>
+  /// Per the [CAP-40 Signature spec](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0040.md#signature-hint)
   ///
   /// @param signerPayload the payload signers raw data to sign
   /// @return XdrDecoratedSignature
   XdrDecoratedSignature signPayloadDecorated(Uint8List signerPayload) {
     XdrDecoratedSignature payloadSignature = signDecorated(signerPayload);
 
-    //  static void copyRange<T>(List<T> target, int at, List<T> source,
-    //       [int? start, int? end]) {
     Uint8List hint = Uint8List(4);
     if (signerPayload.length > hint.length) {
       List.copyRange(hint, 0, signerPayload, signerPayload.length - hint.length,
@@ -327,26 +823,44 @@ class KeyPair {
     }
 
     for (var i = 0; i < hint.length; i++) {
-      hint[i] ^= payloadSignature.hint!.signatureHint![i];
+      hint[i] ^= payloadSignature.hint.signatureHint[i];
     }
 
-    XdrSignatureHint newHint = XdrSignatureHint();
-    newHint.signatureHint = hint;
-    payloadSignature.hint = newHint;
+    payloadSignature.hint = XdrSignatureHint(hint);
     return payloadSignature;
   }
 
-  /// Sign the provided [data] with the keypair's private key.
+  /// Creates a decorated signature for the provided data.
+  ///
+  /// A decorated signature combines the signature with a hint (last 4 bytes of
+  /// the public key) that helps identify which key was used for signing. This is
+  /// the format used for transaction signatures in Stellar.
+  ///
+  /// Parameters:
+  /// - [data]: The raw bytes to sign (typically transaction hash)
+  ///
+  /// Returns: [XdrDecoratedSignature] containing the signature and hint.
+  ///
+  /// Throws:
+  /// - [Exception]: If the keypair does not contain a private key
+  ///
+  /// Example:
+  /// ```dart
+  /// KeyPair keyPair = KeyPair.fromSecretSeed(secretSeed);
+  /// Uint8List txHash = transaction.hash(Network.TESTNET);
+  /// XdrDecoratedSignature decoratedSig = keyPair.signDecorated(txHash);
+  /// ```
+  ///
+  /// Note: This method is typically used internally by [Transaction.sign].
+  /// For normal transaction signing, use [Transaction.sign] instead.
+  ///
+  /// See also:
+  /// - [Transaction.sign] for the standard way to sign transactions
+  /// - [signPayloadDecorated] for signed payload signers
   XdrDecoratedSignature signDecorated(Uint8List data) {
     Uint8List signatureBytes = this.sign(data);
-
-    XdrSignature signature = XdrSignature();
-    signature.signature = signatureBytes;
-
-    XdrDecoratedSignature decoratedSignature = new XdrDecoratedSignature();
-    decoratedSignature.hint = this.signatureHint;
-    decoratedSignature.signature = signature;
-    return decoratedSignature;
+    XdrSignature signature = XdrSignature(signatureBytes);
+    return new XdrDecoratedSignature(this.signatureHint, signature);
   }
 
   /// Verify the provided [data] and [signature] match this keypair's public key.
@@ -368,17 +882,26 @@ class KeyPair {
   }
 }
 
-/// Data model for the <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0040.md#xdr-changes">signed payload signer </a>
+/// Data model for the [signed payload signer ](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0040.md#xdr-changes)
 class SignedPayloadSigner {
-  static const SIGNED_PAYLOAD_MAX_PAYLOAD_LENGTH = 64;
-
   XdrAccountID _signerAccountID;
   Uint8List _payload;
 
+  /// Creates a signed payload signer with account ID and payload data.
+  ///
+  /// This constructor validates that the payload length does not exceed the maximum
+  /// allowed size and that the signer account uses an ED25519 public key.
+  ///
+  /// Parameters:
+  /// - [_signerAccountID] The XDR account ID of the signer (must be ED25519)
+  /// - [_payload] The binary payload data to be signed (max 64 bytes)
+  ///
+  /// Throws:
+  /// - [Exception] If payload exceeds 64 bytes or account is not ED25519
   SignedPayloadSigner(this._signerAccountID, this._payload) {
-    if (_payload.length > SIGNED_PAYLOAD_MAX_PAYLOAD_LENGTH) {
+    if (_payload.length > StellarProtocolConstants.SIGNED_PAYLOAD_MAX_LENGTH_BYTES) {
       throw Exception("invalid payload length, must be less than " +
-          SIGNED_PAYLOAD_MAX_PAYLOAD_LENGTH.toString());
+          StellarProtocolConstants.SIGNED_PAYLOAD_MAX_LENGTH_BYTES.toString());
     }
     if (_signerAccountID.accountID.getEd25519() == null) {
       throw Exception(
@@ -386,6 +909,13 @@ class SignedPayloadSigner {
     }
   }
 
+  /// Creates a signed payload signer from an account ID.
+  ///
+  /// Parameters:
+  /// - [accountId] The Stellar account ID (G... format)
+  /// - [payload] Binary payload data to be signed
+  ///
+  /// Returns: SignedPayloadSigner instance
   static SignedPayloadSigner fromAccountId(
       String accountId, Uint8List payload) {
     XdrAccountID accId =
@@ -393,6 +923,13 @@ class SignedPayloadSigner {
     return SignedPayloadSigner(accId, payload);
   }
 
+  /// Creates a signed payload signer from a public key.
+  ///
+  /// Parameters:
+  /// - [signerED25519PublicKey] Raw ED25519 public key bytes
+  /// - [payload] Binary payload data to be signed
+  ///
+  /// Returns: SignedPayloadSigner instance
   static SignedPayloadSigner fromPublicKey(
       Uint8List signerED25519PublicKey, Uint8List payload) {
     XdrAccountID accId = XdrAccountID(
@@ -400,18 +937,25 @@ class SignedPayloadSigner {
     return SignedPayloadSigner(accId, payload);
   }
 
+  /// Gets the signer account ID.
+  ///
+  /// Returns: The [XdrAccountID] of the signer account
   XdrAccountID get signerAccountID => _signerAccountID;
+
+  /// Gets the payload data.
+  ///
+  /// Returns: The raw payload bytes
   Uint8List get payload => _payload;
 }
 
 /// SignerKey is a helper class that creates XdrSignerKey objects.
 class SignerKey {
-  /// Create <code>ed25519PublicKey</code> XdrSignerKey from the given [keyPair].
+  /// Create `ed25519PublicKey` XdrSignerKey from the given [keyPair].
   static XdrSignerKey ed25519PublicKey(KeyPair keyPair) {
     return keyPair.xdrSignerKey;
   }
 
-  /// Create <code>sha256Hash</code> XdrSignerKey from a sha256 [hash] of a preimage.
+  /// Create `sha256Hash` XdrSignerKey from a sha256 [hash] of a preimage.
   static XdrSignerKey sha256Hash(Uint8List hash) {
     XdrSignerKey signerKey =
         new XdrSignerKey(XdrSignerKeyType.SIGNER_KEY_TYPE_HASH_X);
@@ -420,7 +964,7 @@ class SignerKey {
     return signerKey;
   }
 
-  /// Create <code>preAuthTx</code> XdrSignerKey from a Transaction [tx].
+  /// Create `preAuthTx` XdrSignerKey from a Transaction [tx].
   static XdrSignerKey preAuthTx(Transaction tx, Network network) {
     XdrSignerKey signerKey =
         new XdrSignerKey(XdrSignerKeyType.SIGNER_KEY_TYPE_PRE_AUTH_TX);
@@ -429,7 +973,7 @@ class SignerKey {
     return signerKey;
   }
 
-  /// Create <code>preAuthTxHash</code> XdrSignerKey from a preAuthTxHash[hash].
+  /// Create `preAuthTxHash` XdrSignerKey from a preAuthTxHash [hash].
   static XdrSignerKey preAuthTxHash(Uint8List hash) {
     XdrSignerKey signerKey =
         new XdrSignerKey(XdrSignerKeyType.SIGNER_KEY_TYPE_PRE_AUTH_TX);
@@ -438,6 +982,12 @@ class SignerKey {
     return signerKey;
   }
 
+  /// Create `signedPayload` XdrSignerKey from a SignedPayloadSigner.
+  ///
+  /// Parameters:
+  /// - [signedPayloadSigner] The signed payload signer containing account and payload
+  ///
+  /// Returns: XdrSignerKey configured for signed payload (CAP-40)
   static XdrSignerKey signedPayload(SignedPayloadSigner signedPayloadSigner) {
     XdrSignerKey signerKey =
         new XdrSignerKey(XdrSignerKeyType.KEY_TYPE_ED25519_SIGNED_PAYLOAD);
@@ -453,8 +1003,8 @@ class SignerKey {
   }
 
   static XdrUint256 _createUint256(Uint8List hash) {
-    if (hash.length != 32) {
-      throw new Exception("hash must be 32 bytes long");
+    if (hash.length != StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES) {
+      throw new Exception("hash must be ${StellarProtocolConstants.SHA256_HASH_LENGTH_BYTES} bytes long");
     }
     return new XdrUint256(hash);
   }

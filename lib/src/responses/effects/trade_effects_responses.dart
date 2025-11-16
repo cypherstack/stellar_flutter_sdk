@@ -6,75 +6,205 @@ import 'effect_responses.dart';
 import '../../assets.dart';
 import '../../asset_type_native.dart';
 
-/// Represents offer_created effect response.
-/// See: <a href="https://developers.stellar.org/api/resources/effects/" target="_blank">Effects</a>.
+/// Represents an offer created effect response from Horizon.
+///
+/// Note: This effect is not currently emitted by Horizon in most circumstances. Offer
+/// creations are typically tracked through operation responses rather than effects.
+/// This class exists for API completeness and potential future use.
+///
+/// This effect would occur when an account creates a new offer on the Stellar decentralized
+/// exchange (DEX) through Manage Buy Offer or Manage Sell Offer operations. Offers allow
+/// accounts to trade assets by placing orders in the order book.
+///
+/// Triggered by: ManageBuyOfferOperation, ManageSellOfferOperation (theoretically)
+/// Returned by: Horizon API effects endpoint (rarely emitted in practice)
+///
+/// Example:
+/// ```dart
+/// final effects = await sdk.effects.forAccount('account_id').execute();
+/// for (var effect in effects.records) {
+///   if (effect is OfferCreatedEffectResponse) {
+///     print('Offer created at ${effect.createdAt}');
+///   }
+/// }
+/// ```
+///
+/// See also:
+/// - [ManageBuyOfferOperation] and [ManageSellOfferOperation] for creating offers
+/// - [OfferRemovedEffectResponse] for offer removal
+/// - [Stellar developer docs](https://developers.stellar.org)
 class OfferCreatedEffectResponse extends EffectResponse {
-  OfferCreatedEffectResponse();
+  /// Creates an [OfferCreatedEffectResponse] with effect details.
+  OfferCreatedEffectResponse(super.id, super.type_i, super.type,
+      super.createdAt, super.pagingToken, super.account, super.links);
 
+  /// Creates an offer created effect from Horizon API JSON response.
   factory OfferCreatedEffectResponse.fromJson(Map<String, dynamic> json) =>
-      OfferCreatedEffectResponse()
-        ..id = json['id']
-        ..account = json['account'] == null ? null : json['account']
-        ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-        ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-        ..type = json['type']
-        ..createdAt = json['created_at']
-        ..pagingToken = json['paging_token']
-        ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
+      OfferCreatedEffectResponse(
+          json['id'],
+          json['type_i'],
+          json['type'],
+          json['created_at'],
+          json['paging_token'],
+          json['account'],
+          EffectResponseLinks.fromJson(json['_links']))
+        ..accountMuxed = json['account_muxed']
+        ..accountMuxedId = json['account_muxed_id'];
 }
 
-/// Represents offer_removed effect response.
-/// See: <a href="https://developers.stellar.org/api/resources/effects/" target="_blank">Effects</a>.
+/// Represents an offer removed effect response from Horizon.
+///
+/// Note: This effect is not currently emitted by Horizon in most circumstances. Offer
+/// removals are typically tracked through operation responses rather than effects.
+/// This class exists for API completeness and potential future use.
+///
+/// This effect would occur when an account removes an existing offer from the Stellar
+/// decentralized exchange (DEX). Offers can be removed explicitly through Manage Offer
+/// operations or automatically when they are fully filled by trades.
+///
+/// Triggered by: ManageBuyOfferOperation, ManageSellOfferOperation with amount 0 (theoretically)
+/// Returned by: Horizon API effects endpoint (rarely emitted in practice)
+///
+/// Example:
+/// ```dart
+/// final effects = await sdk.effects.forAccount('account_id').execute();
+/// for (var effect in effects.records) {
+///   if (effect is OfferRemovedEffectResponse) {
+///     print('Offer removed at ${effect.createdAt}');
+///   }
+/// }
+/// ```
+///
+/// See also:
+/// - [ManageBuyOfferOperation] and [ManageSellOfferOperation] for removing offers
+/// - [OfferCreatedEffectResponse] for offer creation
+/// - [Stellar developer docs](https://developers.stellar.org)
 class OfferRemovedEffectResponse extends EffectResponse {
-  OfferRemovedEffectResponse();
+  /// Creates an [OfferRemovedEffectResponse] with effect details.
+  OfferRemovedEffectResponse(super.id, super.type_i, super.type,
+      super.createdAt, super.pagingToken, super.account, super.links);
 
+  /// Creates an offer removed effect from Horizon API JSON response.
   factory OfferRemovedEffectResponse.fromJson(Map<String, dynamic> json) =>
-      OfferRemovedEffectResponse()
-        ..id = json['id']
-        ..account = json['account'] == null ? null : json['account']
-        ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-        ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-        ..type = json['type']
-        ..createdAt = json['created_at']
-        ..pagingToken = json['paging_token']
-        ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
+      OfferRemovedEffectResponse(
+          json['id'],
+          json['type_i'],
+          json['type'],
+          json['created_at'],
+          json['paging_token'],
+          json['account'],
+          EffectResponseLinks.fromJson(json['_links']))
+        ..accountMuxed = json['account_muxed']
+        ..accountMuxedId = json['account_muxed_id'];
 }
 
-/// Represents offer_updated effect response.
-/// See: <a href="https://developers.stellar.org/api/resources/effects/" target="_blank">Effects</a>.
+/// Represents an offer updated effect response from Horizon.
+///
+/// Note: This effect is not currently emitted by Horizon in most circumstances. Offer
+/// updates are typically tracked through operation responses rather than effects.
+/// This class exists for API completeness and potential future use.
+///
+/// This effect would occur when an account modifies an existing offer on the Stellar
+/// decentralized exchange (DEX), changing its price or amount. Offers can be updated
+/// by submitting a Manage Offer operation with the same offer ID but different parameters.
+///
+/// Triggered by: ManageBuyOfferOperation, ManageSellOfferOperation with existing offer ID (theoretically)
+/// Returned by: Horizon API effects endpoint (rarely emitted in practice)
+///
+/// Example:
+/// ```dart
+/// final effects = await sdk.effects.forAccount('account_id').execute();
+/// for (var effect in effects.records) {
+///   if (effect is OfferUpdatedEffectResponse) {
+///     print('Offer updated at ${effect.createdAt}');
+///   }
+/// }
+/// ```
+///
+/// See also:
+/// - [ManageBuyOfferOperation] and [ManageSellOfferOperation] for updating offers
+/// - [OfferCreatedEffectResponse] for offer creation
+/// - [Stellar developer docs](https://developers.stellar.org)
 class OfferUpdatedEffectResponse extends EffectResponse {
-  OfferUpdatedEffectResponse();
+  /// Creates an [OfferUpdatedEffectResponse] with effect details.
+  OfferUpdatedEffectResponse(super.id, super.type_i, super.type,
+      super.createdAt, super.pagingToken, super.account, super.links);
 
+  /// Creates an offer updated effect from Horizon API JSON response.
   factory OfferUpdatedEffectResponse.fromJson(Map<String, dynamic> json) =>
-      OfferUpdatedEffectResponse()
-        ..id = json['id']
-        ..account = json['account'] == null ? null : json['account']
-        ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-        ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-        ..type = json['type']
-        ..createdAt = json['created_at']
-        ..pagingToken = json['paging_token']
-        ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
+      OfferUpdatedEffectResponse(
+          json['id'],
+          json['type_i'],
+          json['type'],
+          json['created_at'],
+          json['paging_token'],
+          json['account'],
+          EffectResponseLinks.fromJson(json['_links']))
+        ..accountMuxed = json['account_muxed']
+        ..accountMuxedId = json['account_muxed_id'];
 }
 
-/// Represents trade effect response.
-/// See: <a href="https://developers.stellar.org/api/resources/effects/" target="_blank">Effects</a>.
+/// Represents a trade effect response from Horizon.
+///
+/// This effect occurs when assets are exchanged on the Stellar decentralized exchange (DEX).
+/// Trades can be triggered by offer management operations or path payment operations.
+///
+/// Triggered by: ManageBuyOfferOperation, ManageSellOfferOperation, PathPaymentStrictSendOperation, PathPaymentStrictReceiveOperation
+/// Returned by: Horizon API effects endpoint when querying for trade effects
+///
+/// Example:
+/// ```dart
+/// final effects = await sdk.effects.forAccount('account_id').execute();
+/// for (var effect in effects.records) {
+///   if (effect is TradeEffectResponse) {
+///     print('Trade: sold ${effect.soldAmount} ${effect.soldAssetCode ?? "XLM"}');
+///     print('      bought ${effect.boughtAmount} ${effect.boughtAssetCode ?? "XLM"}');
+///   }
+/// }
+/// ```
+///
+/// See also:
+/// - [ManageBuyOfferOperation] and [ManageSellOfferOperation] for creating offers
+/// - [PathPaymentStrictSendOperation] and [PathPaymentStrictReceiveOperation] for path payments
+/// - [Stellar developer docs](https://developers.stellar.org)
 class TradeEffectResponse extends EffectResponse {
-  String? seller;
-  String? sellerMuxed;
-  String? sellerMuxedId;
-  String? offerId;
+  /// The account ID of the seller
+  String seller;
 
-  String? soldAmount;
-  String? soldAssetType;
+  /// The muxed account address of the seller, if using muxed accounts
+  String? sellerMuxed;
+
+  /// The muxed account ID of the seller, if using muxed accounts
+  String? sellerMuxedId;
+
+  /// The ID of the offer that was filled
+  String offerId;
+
+  /// Amount of asset sold
+  String soldAmount;
+
+  /// Type of asset sold ('native', 'credit_alphanum4', or 'credit_alphanum12')
+  String soldAssetType;
+
+  /// Code of asset sold (e.g., 'USD', 'EUR'), null for native XLM
   String? soldAssetCode;
+
+  /// Issuer of asset sold, null for native XLM
   String? soldAssetIssuer;
 
-  String? boughtAmount;
-  String? boughtAssetType;
+  /// Amount of asset bought
+  String boughtAmount;
+
+  /// Type of asset bought ('native', 'credit_alphanum4', or 'credit_alphanum12')
+  String boughtAssetType;
+
+  /// Code of asset bought (e.g., 'USD', 'EUR'), null for native XLM
   String? boughtAssetCode;
+
+  /// Issuer of asset bought, null for native XLM
   String? boughtAssetIssuer;
 
+  /// Creates a [TradeEffectResponse] with seller, offer ID, sold and bought asset details.
   TradeEffectResponse(
       this.seller,
       this.sellerMuxed,
@@ -87,8 +217,18 @@ class TradeEffectResponse extends EffectResponse {
       this.boughtAmount,
       this.boughtAssetType,
       this.boughtAssetCode,
-      this.boughtAssetIssuer);
+      this.boughtAssetIssuer,
+      super.id,
+      super.type_i,
+      super.type,
+      super.createdAt,
+      super.pagingToken,
+      super.account,
+      super.links);
 
+  /// Returns the sold asset as an Asset object.
+  ///
+  /// Returns: Native XLM or a non-native asset instance
   Asset get soldAsset {
     if (soldAssetType == Asset.TYPE_NATIVE) {
       return AssetTypeNative();
@@ -97,6 +237,9 @@ class TradeEffectResponse extends EffectResponse {
     }
   }
 
+  /// Returns the bought asset as an Asset object.
+  ///
+  /// Returns: Native XLM or a non-native asset instance
   Asset get boughtAsset {
     if (boughtAssetType == Asset.TYPE_NATIVE) {
       return AssetTypeNative();
@@ -105,25 +248,28 @@ class TradeEffectResponse extends EffectResponse {
     }
   }
 
-  factory TradeEffectResponse.fromJson(Map<String, dynamic> json) => TradeEffectResponse(
-      json['seller'] == null ? null : json['seller'],
-      json['seller_muxed'] == null ? null : json['seller_muxed'],
-      json['seller_muxed_id'] == null ? null : json['seller_muxed_id'],
-      json['offer_id'],
-      json['sold_amount'],
-      json['sold_asset_type'],
-      json['sold_asset_code'],
-      json['sold_asset_issuer'],
-      json['bought_amount'],
-      json['bought_asset_type'],
-      json['bought_asset_code'],
-      json['bought_asset_issuer'])
-    ..id = json['id']
-    ..account = json['account'] == null ? null : json['account']
-    ..accountMuxed = json['account_muxed'] == null ? null : json['account_muxed']
-    ..accountMuxedId = json['account_muxed_id'] == null ? null : json['account_muxed_id']
-    ..type = json['type']
-    ..createdAt = json['created_at']
-    ..pagingToken = json['paging_token']
-    ..links = json['_links'] == null ? null : EffectResponseLinks.fromJson(json['_links']);
+  /// Creates a trade effect from Horizon API JSON response.
+  factory TradeEffectResponse.fromJson(Map<String, dynamic> json) =>
+      TradeEffectResponse(
+          json['seller'],
+          json['seller_muxed'],
+          json['seller_muxed_id'],
+          json['offer_id'],
+          json['sold_amount'],
+          json['sold_asset_type'],
+          json['sold_asset_code'],
+          json['sold_asset_issuer'],
+          json['bought_amount'],
+          json['bought_asset_type'],
+          json['bought_asset_code'],
+          json['bought_asset_issuer'],
+          json['id'],
+          json['type_i'],
+          json['type'],
+          json['created_at'],
+          json['paging_token'],
+          json['account'],
+          EffectResponseLinks.fromJson(json['_links']))
+        ..accountMuxed = json['account_muxed']
+        ..accountMuxedId = json['account_muxed_id'];
 }

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:pinenacl/api.dart';
+import '../constants/bit_constants.dart';
 import '../key_pair.dart';
 import '../soroban/soroban_auth.dart';
 import '../util.dart';
@@ -272,6 +273,19 @@ class XdrSorobanCredentials {
     }
     return decoded;
   }
+
+  static XdrSorobanCredentials forSourceAccount() {
+    return XdrSorobanCredentials(
+        XdrSorobanCredentialsType.SOROBAN_CREDENTIALS_SOURCE_ACCOUNT);
+  }
+
+  static XdrSorobanCredentials forAddressCredentials(
+      XdrSorobanAddressCredentials addressCredentials) {
+    var result = XdrSorobanCredentials(
+        XdrSorobanCredentialsType.SOROBAN_CREDENTIALS_ADDRESS);
+    result.address = addressCredentials;
+    return result;
+  }
 }
 
 class XdrSCError {
@@ -342,6 +356,12 @@ class XdrSCAddressType {
 
   static const SC_ADDRESS_TYPE_ACCOUNT = const XdrSCAddressType._internal(0);
   static const SC_ADDRESS_TYPE_CONTRACT = const XdrSCAddressType._internal(1);
+  static const SC_ADDRESS_TYPE_MUXED_ACCOUNT =
+      const XdrSCAddressType._internal(2);
+  static const SC_ADDRESS_TYPE_CLAIMABLE_BALANCE =
+      const XdrSCAddressType._internal(3);
+  static const SC_ADDRESS_TYPE_LIQUIDITY_POOL =
+      const XdrSCAddressType._internal(4);
 
   static XdrSCAddressType decode(XdrDataInputStream stream) {
     int value = stream.readInt();
@@ -350,6 +370,12 @@ class XdrSCAddressType {
         return SC_ADDRESS_TYPE_ACCOUNT;
       case 1:
         return SC_ADDRESS_TYPE_CONTRACT;
+      case 2:
+        return SC_ADDRESS_TYPE_MUXED_ACCOUNT;
+      case 3:
+        return SC_ADDRESS_TYPE_CLAIMABLE_BALANCE;
+      case 4:
+        return SC_ADDRESS_TYPE_LIQUIDITY_POOL;
       default:
         throw Exception("Unknown enum value: $value");
     }
@@ -374,6 +400,20 @@ class XdrSCAddress {
   XdrHash? get contractId => this._contractId;
   set contractId(XdrHash? value) => this._contractId = value;
 
+  XdrMuxedAccountMed25519? _muxedAccount;
+  XdrMuxedAccountMed25519? get muxedAccount => this._muxedAccount;
+  set muxedAccount(XdrMuxedAccountMed25519? value) =>
+      this._muxedAccount = value;
+
+  XdrClaimableBalanceID? _claimableBalanceId;
+  XdrClaimableBalanceID? get claimableBalanceId => this._claimableBalanceId;
+  set claimableBalanceId(XdrClaimableBalanceID? value) =>
+      this._claimableBalanceId = value;
+
+  XdrHash? _liquidityPoolId;
+  XdrHash? get liquidityPoolId => this._liquidityPoolId;
+  set liquidityPoolId(XdrHash? value) => this._liquidityPoolId = value;
+
   static void encode(XdrDataOutputStream stream, XdrSCAddress encoded) {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
@@ -382,6 +422,15 @@ class XdrSCAddress {
         break;
       case XdrSCAddressType.SC_ADDRESS_TYPE_CONTRACT:
         XdrHash.encode(stream, encoded.contractId!);
+        break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_MUXED_ACCOUNT:
+        XdrMuxedAccountMed25519.encode(stream, encoded.muxedAccount!);
+        break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_CLAIMABLE_BALANCE:
+        XdrClaimableBalanceID.encode(stream, encoded.claimableBalanceId!);
+        break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_LIQUIDITY_POOL:
+        XdrHash.encode(stream, encoded.liquidityPoolId!);
         break;
     }
   }
@@ -395,23 +444,86 @@ class XdrSCAddress {
       case XdrSCAddressType.SC_ADDRESS_TYPE_CONTRACT:
         decoded.contractId = XdrHash.decode(stream);
         break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_MUXED_ACCOUNT:
+        decoded.muxedAccount = XdrMuxedAccountMed25519.decode(stream);
+        break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_CLAIMABLE_BALANCE:
+        decoded.claimableBalanceId = XdrClaimableBalanceID.decode(stream);
+        break;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_LIQUIDITY_POOL:
+        decoded.liquidityPoolId = XdrHash.decode(stream);
+        break;
     }
     return decoded;
   }
 
   static XdrSCAddress forAccountId(String accountId) {
-    XdrSCAddress result =
-        XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_ACCOUNT);
-    result.accountId =
-        XdrAccountID(KeyPair.fromAccountId(accountId).xdrPublicKey);
-    return result;
+    if (accountId.startsWith("G")) {
+      XdrSCAddress result =
+          XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_ACCOUNT);
+      result.accountId =
+          XdrAccountID(KeyPair.fromAccountId(accountId).xdrPublicKey);
+      return result;
+    } else if (accountId.startsWith("M")) {
+      XdrSCAddress result =
+          XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_MUXED_ACCOUNT);
+      Uint8List bytes = StrKey.decodeStellarMuxedAccountId(accountId);
+      result.muxedAccount =
+          XdrMuxedAccountMed25519.decodeInverted(XdrDataInputStream(bytes));
+      return result;
+    } else {
+      throw Exception("invalid account id: $accountId");
+    }
   }
 
   static XdrSCAddress forContractId(String contractId) {
     XdrSCAddress result =
         XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_CONTRACT);
-    result.contractId = XdrHash(Util.hexToBytes(contractId));
+    var contractIdHex = contractId;
+    if (contractId.startsWith('C')) {
+      contractIdHex = StrKey.decodeContractIdHex(contractIdHex);
+    }
+    result.contractId = XdrHash(Util.hexToBytes(contractIdHex));
     return result;
+  }
+
+  static XdrSCAddress forClaimableBalanceId(String claimableBalanceId) {
+    XdrSCAddress result = XdrSCAddress.forClaimableBalanceId(claimableBalanceId);
+        XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_CLAIMABLE_BALANCE);
+    result.claimableBalanceId = XdrClaimableBalanceID.forId(claimableBalanceId);
+    return result;
+  }
+
+  static XdrSCAddress forLiquidityPoolId(String liquidityPoolId) {
+    XdrSCAddress result =
+        XdrSCAddress(XdrSCAddressType.SC_ADDRESS_TYPE_LIQUIDITY_POOL);
+    var id = liquidityPoolId;
+    if (id.startsWith("L")) {
+      try {
+        id = Util.bytesToHex(
+            StrKey.decodeLiquidityPoolId(liquidityPoolId));
+      } catch (_) {}
+    }
+
+    result.liquidityPoolId = XdrHash(Util.hexToBytes(id));
+    return result;
+  }
+
+  String toStrKey() {
+    switch (discriminant) {
+      case XdrSCAddressType.SC_ADDRESS_TYPE_ACCOUNT:
+        KeyPair kp = KeyPair.fromXdrPublicKey(accountId!.accountID);
+        return kp.accountId;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_CONTRACT:
+        return StrKey.encodeContractId(contractId!.hash);
+      case XdrSCAddressType.SC_ADDRESS_TYPE_MUXED_ACCOUNT:
+        return muxedAccount!.accountId;
+      case XdrSCAddressType.SC_ADDRESS_TYPE_CLAIMABLE_BALANCE:
+        return StrKey.encodeClaimableBalanceIdHex(claimableBalanceId!.claimableBalanceIdString);
+      case XdrSCAddressType.SC_ADDRESS_TYPE_LIQUIDITY_POOL:
+        return StrKey.encodeLiquidityPoolId(liquidityPoolId!.hash);
+    }
+    throw Exception("unknown address type: $discriminant");
   }
 }
 
@@ -658,6 +770,18 @@ class XdrContractExecutable {
         break;
     }
     return decoded;
+  }
+
+  static XdrContractExecutable forWasm(Uint8List wasmHash) {
+    var result = XdrContractExecutable(
+        XdrContractExecutableType.CONTRACT_EXECUTABLE_WASM);
+    result.wasmHash = XdrHash(wasmHash);
+    return result;
+  }
+
+  static XdrContractExecutable forAsset() {
+    return XdrContractExecutable(
+        XdrContractExecutableType.CONTRACT_EXECUTABLE_STELLAR_ASSET);
   }
 }
 
@@ -1099,10 +1223,50 @@ class XdrSCVal {
     return val;
   }
 
+  static XdrSCVal forMuxedAccountAddress(String muxedAccountId) {
+    final address = Address.forMuxedAccountId(muxedAccountId);
+    XdrSCVal val = XdrSCVal(XdrSCValType.SCV_ADDRESS);
+    val.address = address.toXdr();
+    return val;
+  }
+  
+  static XdrSCVal forClaimableBalanceAddress(String claimableBalanceId) {
+    final address = Address.forClaimableBalanceId(claimableBalanceId);
+    XdrSCVal val = XdrSCVal(XdrSCValType.SCV_ADDRESS);
+    val.address = address.toXdr();
+    return val;
+  }
+
+  static XdrSCVal forLiquidityPoolAddress(String liquidityPoolId) {
+    final address = Address.forLiquidityPoolId(liquidityPoolId);
+    XdrSCVal val = XdrSCVal(XdrSCValType.SCV_ADDRESS);
+    val.address = address.toXdr();
+    return val;
+  }
+
+  static XdrSCVal forAddressStrKey(String address) {
+    if (StrKey.isValidStellarAccountId(address)) {
+      return XdrSCVal.forAccountAddress(address);
+    } else if (StrKey.isValidContractId(address)) {
+      return XdrSCVal.forContractAddress(address);
+    } else if (StrKey.isValidStellarMuxedAccountId(address)) {
+      return XdrSCVal.forMuxedAccountAddress(address);
+    } else if (StrKey.isValidClaimableBalanceId(address)) {
+      return XdrSCVal.forClaimableBalanceAddress(address);
+    } else if (StrKey.isValidLiquidityPoolId(address)) {
+      return XdrSCVal.forLiquidityPoolAddress(address);
+    }
+    throw Exception("Unknown StrKey address type: $address");
+  }
+
   static XdrSCVal forNonceKey(XdrSCNonceKey nonceKey) {
     XdrSCVal val = XdrSCVal(XdrSCValType.SCV_LEDGER_KEY_NONCE);
     val.nonce_key = nonceKey;
     return val;
+  }
+
+  static XdrSCVal forLedgerKeyNonce(int nonce) {
+    return XdrSCVal.forNonceKey(XdrSCNonceKey(XdrInt64(nonce)));
   }
 
   static XdrSCVal forContractInstance(XdrSCContractInstance instance) {
@@ -1113,6 +1277,292 @@ class XdrSCVal {
 
   static XdrSCVal forLedgerKeyContractInstance() {
     return XdrSCVal(XdrSCValType.SCV_LEDGER_KEY_CONTRACT_INSTANCE);
+  }
+
+  // Helper function to split BigInt into 128-bit hi/lo parts
+  static List<int> bigInt128Parts(BigInt value) {
+    // Convert BigInt to byte array with sign extension handling
+    var bytes = _bigIntToFixedBytes(value, 16); // 16 bytes for 128 bits
+    
+    // Convert to hi and lo 64-bit parts (big-endian)
+    int hi = 0;
+    int lo = 0;
+    
+    // Build hi from first 8 bytes
+    for (int i = 0; i < BitConstants.BYTES_PER_INT64; i++) {
+      hi = (hi << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+
+    // Build lo from last 8 bytes
+    for (int i = BitConstants.BYTES_PER_INT64; i < BitConstants.BYTES_PER_INT128; i++) {
+      lo = (lo << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+    
+    return [hi, lo];
+  }
+
+  // Helper function to split BigInt into 256-bit hihi/hilo/lohi/lolo parts
+  static List<int> bigInt256Parts(BigInt value) {
+    // Convert BigInt to byte array with sign extension handling
+    var bytes = _bigIntToFixedBytes(value, BitConstants.BYTES_PER_INT256);
+
+    // Convert to hihi, hilo, lohi, lolo 64-bit parts (big-endian)
+    int hihi = 0;
+    int hilo = 0;
+    int lohi = 0;
+    int lolo = 0;
+
+    // Build hihi from first 8 bytes
+    for (int i = 0; i < BitConstants.BYTES_PER_INT64; i++) {
+      hihi = (hihi << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+
+    // Build hilo from next 8 bytes
+    for (int i = BitConstants.BYTES_PER_INT64; i < BitConstants.BYTES_PER_INT64 * 2; i++) {
+      hilo = (hilo << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+
+    // Build lohi from next 8 bytes
+    for (int i = BitConstants.BYTES_PER_INT64 * 2; i < BitConstants.BYTES_PER_INT64 * 3; i++) {
+      lohi = (lohi << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+
+    // Build lolo from last 8 bytes
+    for (int i = BitConstants.BYTES_PER_INT64 * 3; i < BitConstants.BYTES_PER_INT256; i++) {
+      lolo = (lolo << BitConstants.BITS_PER_BYTE) | (bytes[i] & BitConstants.BYTE_MASK);
+    }
+    
+    return [hihi, hilo, lohi, lolo];
+  }
+
+  // Helper function to convert BigInt to fixed-size byte array with proper sign extension
+  static List<int> _bigIntToFixedBytes(BigInt value, int byteLength) {
+    // Get the minimal byte representation
+    var bytes = _bigIntToBytes(value);
+    var paddedBytes = List<int>.filled(byteLength, 0);
+    
+    if (value.isNegative) {
+      // For negative numbers, fill with 0xFF for sign extension
+      paddedBytes = List<int>.filled(byteLength, BitConstants.BYTE_MASK);
+      // Copy the actual bytes to the end
+      var startIndex = byteLength - bytes.length;
+      for (int i = 0; i < bytes.length; i++) {
+        paddedBytes[startIndex + i] = bytes[i];
+      }
+    } else {
+      // For positive numbers, copy to the end (zero-filled by default)
+      var startIndex = byteLength - bytes.length;
+      for (int i = 0; i < bytes.length && startIndex + i < byteLength; i++) {
+        paddedBytes[startIndex + i] = bytes[i];
+      }
+    }
+    
+    return paddedBytes;
+  }
+
+  // Helper function to convert BigInt to minimal byte array
+  static List<int> _bigIntToBytes(BigInt value) {
+    if (value == BigInt.zero) {
+      return [0];
+    }
+
+    List<int> bytes = [];
+    BigInt temp = value.abs();
+    
+    while (temp > BigInt.zero) {
+      bytes.insert(0, temp.remainder(BigInt.from(256)).toInt());
+      temp = temp >> 8;
+    }
+
+    // Handle negative numbers - add sign bit if needed
+    if (value.isNegative) {
+      // Convert to two's complement
+      bool carry = true;
+      for (int i = bytes.length - 1; i >= 0; i--) {
+        bytes[i] = (~bytes[i]) & BitConstants.BYTE_MASK;
+        if (carry) {
+          bytes[i] = (bytes[i] + 1) & BitConstants.BYTE_MASK;
+          if (bytes[i] != 0) carry = false;
+        }
+      }
+
+      // Add sign extension byte if the most significant bit is 0
+      if (bytes.isNotEmpty && (bytes[0] & BitConstants.SIGN_BIT_MASK) == 0) {
+        bytes.insert(0, BitConstants.BYTE_MASK);
+      }
+    } else {
+      // Add sign extension byte if the most significant bit is 1 (for positive numbers)
+      if (bytes.isNotEmpty && (bytes[0] & BitConstants.SIGN_BIT_MASK) != 0) {
+        bytes.insert(0, BitConstants.ZERO_FILL);
+      }
+    }
+
+    return bytes;
+  }
+
+  static XdrSCVal forU128BigInt(BigInt value) {
+    List<int> hilo = XdrSCVal.bigInt128Parts(value);
+    return XdrSCVal.forU128Parts(hilo[0], hilo[1]);
+  }
+
+  static XdrSCVal forI128BigInt(BigInt value) {
+    List<int> hilo = XdrSCVal.bigInt128Parts(value);
+    return XdrSCVal.forI128Parts(hilo[0], hilo[1]);
+  }
+
+  static XdrSCVal forU256BigInt(BigInt value) {
+    List<int> parts = XdrSCVal.bigInt256Parts(value);
+    XdrSCVal val = XdrSCVal(XdrSCValType.SCV_U256);
+    val.u256 = XdrUInt256Parts.forHiHiHiLoLoHiLoLo(parts[0], parts[1], parts[2], parts[3]);
+    return val;
+  }
+
+  static XdrSCVal forI256BigInt(BigInt value) {
+    List<int> parts = XdrSCVal.bigInt256Parts(value);
+    XdrSCVal val = XdrSCVal(XdrSCValType.SCV_I256);
+    val.i256 = XdrInt256Parts.forHiHiHiLoLoHiLoLo(parts[0], parts[1], parts[2], parts[3]);
+    return val;
+  }
+
+  // Helper function to convert 128-bit parts back to BigInt
+  static BigInt _bigIntFrom128Parts(int hi, int lo) {
+    // Convert the hi and lo parts to bytes (8 bytes each)
+    List<int> hiBytes = _int64ToBytes(hi);
+    List<int> loBytes = _uint64ToBytes(lo);
+
+    // Combine into 16-byte array
+    List<int> fullBytes = List<int>.filled(BitConstants.BYTES_PER_INT128, 0);
+    for (int i = 0; i < BitConstants.BYTES_PER_INT64; i++) {
+      fullBytes[i] = hiBytes[i];
+      fullBytes[i + BitConstants.BYTES_PER_INT64] = loBytes[i];
+    }
+
+    return _bigIntFromBytes(fullBytes);
+  }
+
+  // Helper function to convert 256-bit parts back to BigInt
+  static BigInt _bigIntFrom256Parts(int hihi, int hilo, int lohi, int lolo) {
+    // Convert each part to bytes (8 bytes each)
+    List<int> hiHiBytes = _int64ToBytes(hihi);
+    List<int> hiLoBytes = _uint64ToBytes(hilo);
+    List<int> loHiBytes = _uint64ToBytes(lohi);
+    List<int> loLoBytes = _uint64ToBytes(lolo);
+
+    // Combine into 32-byte array
+    List<int> fullBytes = List<int>.filled(BitConstants.BYTES_PER_INT256, 0);
+    for (int i = 0; i < BitConstants.BYTES_PER_INT64; i++) {
+      fullBytes[i] = hiHiBytes[i];
+      fullBytes[i + BitConstants.BYTES_PER_INT64] = hiLoBytes[i];
+      fullBytes[i + BitConstants.BYTES_PER_INT64 * 2] = loHiBytes[i];
+      fullBytes[i + BitConstants.BYTES_PER_INT64 * 3] = loLoBytes[i];
+    }
+
+    return _bigIntFromBytes(fullBytes);
+  }
+
+  // Helper function to convert signed int64 to 8 bytes (big-endian)
+  static List<int> _int64ToBytes(int value) {
+    List<int> bytes = List<int>.filled(BitConstants.BYTES_PER_INT64, 0);
+    for (int i = BitConstants.BYTES_PER_INT64 - 1; i >= 0; i--) {
+      bytes[i] = value & BitConstants.BYTE_MASK;
+      value >>= BitConstants.BITS_PER_BYTE;
+    }
+    return bytes;
+  }
+
+  // Helper function to convert unsigned int64 to 8 bytes (big-endian)
+  static List<int> _uint64ToBytes(int value) {
+    List<int> bytes = List<int>.filled(BitConstants.BYTES_PER_INT64, 0);
+    // Handle as unsigned by masking negative values
+    int unsignedValue = value & BitConstants.UINT64_MASK;
+    for (int i = BitConstants.BYTES_PER_INT64 - 1; i >= 0; i--) {
+      bytes[i] = unsignedValue & BitConstants.BYTE_MASK;
+      unsignedValue >>= BitConstants.BITS_PER_BYTE;
+    }
+    return bytes;
+  }
+
+  // Helper function to convert byte array back to BigInt
+  static BigInt _bigIntFromBytes(List<int> bytes) {
+    if (bytes.isEmpty) {
+      return BigInt.zero;
+    }
+
+    // Check if it's a negative number (most significant bit is 1)
+    bool isNegative = (bytes[0] & BitConstants.SIGN_BIT_MASK) != 0;
+
+    if (!isNegative) {
+      // Positive number - straightforward conversion
+      BigInt result = BigInt.zero;
+      for (int byte in bytes) {
+        result = (result << BitConstants.BITS_PER_BYTE) | BigInt.from(byte & BitConstants.BYTE_MASK);
+      }
+      return result;
+    } else {
+      // Negative number - convert from two's complement
+      List<int> workingBytes = List<int>.from(bytes);
+
+      // Convert from two's complement
+      bool borrow = true;
+      for (int i = workingBytes.length - 1; i >= 0; i--) {
+        if (borrow) {
+          if (workingBytes[i] == 0) {
+            workingBytes[i] = BitConstants.BYTE_MASK;
+          } else {
+            workingBytes[i] = (workingBytes[i] - 1) & BitConstants.BYTE_MASK;
+            borrow = false;
+          }
+        }
+        workingBytes[i] = (~workingBytes[i]) & BitConstants.BYTE_MASK;
+      }
+
+      // Convert to positive BigInt
+      BigInt result = BigInt.zero;
+      for (int byte in workingBytes) {
+        result = (result << BitConstants.BITS_PER_BYTE) | BigInt.from(byte & BitConstants.BYTE_MASK);
+      }
+      
+      return -result;
+    }
+  }
+
+  /// Converts this XdrSCVal to BigInt.
+  /// Only supports the value types SCV_U128, SCV_I128, SCV_U256 and SCV_I256.
+  /// Returns null for unsupported types.
+  BigInt? toBigInt() {
+    switch (discriminant) {
+      case XdrSCValType.SCV_U128:
+        if (u128 != null) {
+          return _bigIntFrom128Parts(u128!.hi.uint64, u128!.lo.uint64);
+        }
+        break;
+      case XdrSCValType.SCV_I128:
+        if (i128 != null) {
+          return _bigIntFrom128Parts(i128!.hi.int64, i128!.lo.uint64);
+        }
+        break;
+      case XdrSCValType.SCV_U256:
+        if (u256 != null) {
+          return _bigIntFrom256Parts(
+            u256!.hiHi.uint64, 
+            u256!.hiLo.uint64, 
+            u256!.loHi.uint64, 
+            u256!.loLo.uint64
+          );
+        }
+        break;
+      case XdrSCValType.SCV_I256:
+        if (i256 != null) {
+          return _bigIntFrom256Parts(
+            i256!.hiHi.int64, 
+            i256!.hiLo.uint64, 
+            i256!.loHi.uint64, 
+            i256!.loLo.uint64
+          );
+        }
+        break;
+    }
+    return null;
   }
 
   String toBase64EncodedXdrString() {
@@ -1177,6 +1627,83 @@ class XdrSCEnvMetaEntry {
     switch (decoded.discriminant) {
       case XdrSCEnvMetaKind.SC_ENV_META_KIND_INTERFACE_VERSION:
         decoded.interfaceVersion = XdrUint64.decode(stream);
+        break;
+    }
+    return decoded;
+  }
+}
+
+class XdrSCMetaV0 {
+  String _key;
+  String get key => this._key;
+  set key(String value) => this._key = value;
+
+  String _value;
+  String get value => this._value;
+  set value(String value) => this._value = value;
+
+  XdrSCMetaV0(this._key, this._value);
+
+  static void encode(XdrDataOutputStream stream, XdrSCMetaV0 encoded) {
+    stream.writeString(encoded.key);
+    stream.writeString(encoded.value);
+  }
+
+  static XdrSCMetaV0 decode(XdrDataInputStream stream) {
+    String key = stream.readString();
+    String value = stream.readString();
+    return XdrSCMetaV0(key, value);
+  }
+}
+
+class XdrSCMetaKind {
+  final _value;
+  const XdrSCMetaKind._internal(this._value);
+  toString() => 'SCMetaKind.$_value';
+  XdrSCMetaKind(this._value);
+  get value => this._value;
+
+  static const SC_META_V0 = const XdrSCMetaKind._internal(0);
+
+  static XdrSCMetaKind decode(XdrDataInputStream stream) {
+    int value = stream.readInt();
+    switch (value) {
+      case 0:
+        return SC_META_V0;
+      default:
+        throw Exception("Unknown enum value: $value");
+    }
+  }
+
+  static void encode(XdrDataOutputStream stream, XdrSCMetaKind value) {
+    stream.writeInt(value.value);
+  }
+}
+
+class XdrSCMetaEntry {
+  XdrSCMetaEntry(this._kind);
+  XdrSCMetaKind _kind;
+  XdrSCMetaKind get discriminant => this._kind;
+  set discriminant(XdrSCMetaKind value) => this._kind = value;
+
+  XdrSCMetaV0? _v0;
+  XdrSCMetaV0? get v0 => this._v0;
+  set v0(XdrSCMetaV0? value) => this._v0 = value;
+
+  static void encode(XdrDataOutputStream stream, XdrSCMetaEntry encoded) {
+    stream.writeInt(encoded.discriminant.value);
+    switch (encoded.discriminant) {
+      case XdrSCMetaKind.SC_META_V0:
+        XdrSCMetaV0.encode(stream, encoded.v0!);
+        break;
+    }
+  }
+
+  static XdrSCMetaEntry decode(XdrDataInputStream stream) {
+    XdrSCMetaEntry decoded = XdrSCMetaEntry(XdrSCMetaKind.decode(stream));
+    switch (decoded.discriminant) {
+      case XdrSCMetaKind.SC_META_V0:
+        decoded.v0 = XdrSCMetaV0.decode(stream);
         break;
     }
     return decoded;
@@ -1344,6 +1871,7 @@ class XdrSCSpecType {
   static const SC_SPEC_TYPE_STRING = const XdrSCSpecType._internal(16);
   static const SC_SPEC_TYPE_SYMBOL = const XdrSCSpecType._internal(17);
   static const SC_SPEC_TYPE_ADDRESS = const XdrSCSpecType._internal(19);
+  static const SC_SPEC_TYPE_MUXED_ADDRESS = const XdrSCSpecType._internal(20);
 
   // Types with parameters.
   static const SC_SPEC_TYPE_OPTION = const XdrSCSpecType._internal(1000);
@@ -1395,6 +1923,8 @@ class XdrSCSpecType {
         return SC_SPEC_TYPE_SYMBOL;
       case 19:
         return SC_SPEC_TYPE_ADDRESS;
+      case 20:
+        return SC_SPEC_TYPE_MUXED_ADDRESS;
       case 1000:
         return SC_SPEC_TYPE_OPTION;
       case 1001:
@@ -1474,6 +2004,7 @@ class XdrSCSpecTypeDef {
       case XdrSCSpecType.SC_SPEC_TYPE_STRING:
       case XdrSCSpecType.SC_SPEC_TYPE_SYMBOL:
       case XdrSCSpecType.SC_SPEC_TYPE_ADDRESS:
+      case XdrSCSpecType.SC_SPEC_TYPE_MUXED_ADDRESS:
         break;
       case XdrSCSpecType.SC_SPEC_TYPE_OPTION:
         XdrSCSpecTypeOption.encode(stream, encoded.option!);
@@ -1520,6 +2051,7 @@ class XdrSCSpecTypeDef {
       case XdrSCSpecType.SC_SPEC_TYPE_STRING:
       case XdrSCSpecType.SC_SPEC_TYPE_SYMBOL:
       case XdrSCSpecType.SC_SPEC_TYPE_ADDRESS:
+      case XdrSCSpecType.SC_SPEC_TYPE_MUXED_ADDRESS:
         break;
       case XdrSCSpecType.SC_SPEC_TYPE_OPTION:
         decoded.option = XdrSCSpecTypeOption.decode(stream);
@@ -1544,6 +2076,120 @@ class XdrSCSpecTypeDef {
         break;
     }
     return decoded;
+  }
+
+  static XdrSCSpecTypeDef forVal() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_VAL);
+  }
+
+  static XdrSCSpecTypeDef forBool() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_BOOL);
+  }
+
+  static XdrSCSpecTypeDef forVoid() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_VOID);
+  }
+
+  static XdrSCSpecTypeDef forError() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_ERROR);
+  }
+
+  static XdrSCSpecTypeDef forU32() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_U32);
+  }
+
+  static XdrSCSpecTypeDef forI32() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_I32);
+  }
+
+  static XdrSCSpecTypeDef forU64() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_U64);
+  }
+
+  static XdrSCSpecTypeDef forI64() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_I64);
+  }
+
+  static XdrSCSpecTypeDef forTimepoint() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_TIMEPOINT);
+  }
+
+  static XdrSCSpecTypeDef forDuration() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_DURATION);
+  }
+
+  static XdrSCSpecTypeDef forU128() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_U128);
+  }
+
+  static XdrSCSpecTypeDef forI128() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_I128);
+  }
+
+  static XdrSCSpecTypeDef forU256() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_U256);
+  }
+
+  static XdrSCSpecTypeDef forI256() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_I256);
+  }
+
+  static XdrSCSpecTypeDef forBytes() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_BYTES);
+  }
+
+  static XdrSCSpecTypeDef forString() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_STRING);
+  }
+
+  static XdrSCSpecTypeDef forSymbol() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_SYMBOL);
+  }
+
+  static XdrSCSpecTypeDef forAddress() {
+    return XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_ADDRESS);
+  }
+
+  static XdrSCSpecTypeDef forOption(XdrSCSpecTypeOption option) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_OPTION);
+    def.option = option;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forResult(XdrSCSpecTypeResult result) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_RESULT);
+    def.result = result;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forVec(XdrSCSpecTypeVec vec) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_VEC);
+    def.vec = vec;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forMap(XdrSCSpecTypeMap map) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_MAP);
+    def.map = map;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forTuple(XdrSCSpecTypeTuple tuple) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_TUPLE);
+    def.tuple = tuple;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forBytesN(XdrSCSpecTypeBytesN bytesN) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_BYTES_N);
+    def.bytesN = bytesN;
+    return def;
+  }
+
+  static XdrSCSpecTypeDef forUdt(XdrSCSpecTypeUDT udt) {
+    final def = XdrSCSpecTypeDef(XdrSCSpecType.SC_SPEC_TYPE_UDT);
+    def.udt = udt;
+    return def;
   }
 }
 
@@ -1655,9 +2301,9 @@ class XdrSCSpecUDTUnionCaseTupleV0 {
   String get name => this._name;
   set name(String value) => this._name = value;
 
-  XdrSCSpecTypeDef? _type;
-  XdrSCSpecTypeDef? get type => this._type;
-  set type(XdrSCSpecTypeDef? value) => this._type = value;
+  List<XdrSCSpecTypeDef> _type;
+  List<XdrSCSpecTypeDef> get type => this._type;
+  set type(List<XdrSCSpecTypeDef> value) => this._type = value;
 
   XdrSCSpecUDTUnionCaseTupleV0(this._doc, this._name, this._type);
 
@@ -1665,23 +2311,22 @@ class XdrSCSpecUDTUnionCaseTupleV0 {
       XdrDataOutputStream stream, XdrSCSpecUDTUnionCaseTupleV0 encoded) {
     stream.writeString(encoded.doc);
     stream.writeString(encoded.name);
-    if (encoded.type != null) {
-      stream.writeInt(1);
-      XdrSCSpecTypeDef.encode(stream, encoded.type!);
-    } else {
-      stream.writeInt(0);
+    int typeSize = encoded.type.length;
+    stream.writeInt(typeSize);
+    for (int i = 0; i < typeSize; i++) {
+      XdrSCSpecTypeDef.encode(stream, encoded.type[i]);
     }
   }
 
   static XdrSCSpecUDTUnionCaseTupleV0 decode(XdrDataInputStream stream) {
     String doc = stream.readString();
     String name = stream.readString();
-    XdrSCSpecTypeDef? typ;
-    int typePresent = stream.readInt();
-    if (typePresent != 0) {
-      typ = XdrSCSpecTypeDef.decode(stream);
+    int typeSize = stream.readInt();
+    List<XdrSCSpecTypeDef> type = List<XdrSCSpecTypeDef>.empty(growable: true);
+    for (int i = 0; i < typeSize; i++) {
+      type.add(XdrSCSpecTypeDef.decode(stream));
     }
-    return XdrSCSpecUDTUnionCaseTupleV0(doc, name, typ);
+    return XdrSCSpecUDTUnionCaseTupleV0(doc, name, type);
   }
 }
 
@@ -2043,6 +2688,179 @@ class XdrSCSpecFunctionV0 {
   }
 }
 
+class XdrSCSpecEventParamLocationV0 {
+  final _value;
+  const XdrSCSpecEventParamLocationV0._internal(this._value);
+  toString() => 'SCSpecEventParamLocationV0.$_value';
+  XdrSCSpecEventParamLocationV0(this._value);
+  get value => this._value;
+
+  static const SC_SPEC_EVENT_PARAM_LOCATION_DATA =
+      const XdrSCSpecEventParamLocationV0._internal(0);
+  static const SC_SPEC_EVENT_PARAM_LOCATION_TOPIC_LIST =
+      const XdrSCSpecEventParamLocationV0._internal(1);
+
+  static XdrSCSpecEventParamLocationV0 decode(XdrDataInputStream stream) {
+    int value = stream.readInt();
+    switch (value) {
+      case 0:
+        return SC_SPEC_EVENT_PARAM_LOCATION_DATA;
+      case 1:
+        return SC_SPEC_EVENT_PARAM_LOCATION_TOPIC_LIST;
+      default:
+        throw Exception("Unknown enum value: $value");
+    }
+  }
+
+  static void encode(
+      XdrDataOutputStream stream, XdrSCSpecEventParamLocationV0 value) {
+    stream.writeInt(value.value);
+  }
+}
+
+class XdrSCSpecEventDataFormat {
+  final _value;
+  const XdrSCSpecEventDataFormat._internal(this._value);
+  toString() => 'SCSpecEventDataFormat.$_value';
+  XdrSCSpecEventDataFormat(this._value);
+  get value => this._value;
+
+  static const SC_SPEC_EVENT_DATA_FORMAT_SINGLE_VALUE =
+      const XdrSCSpecEventDataFormat._internal(0);
+  static const SC_SPEC_EVENT_DATA_FORMAT_VEC =
+      const XdrSCSpecEventDataFormat._internal(1);
+  static const SC_SPEC_EVENT_DATA_FORMAT_MAP =
+      const XdrSCSpecEventDataFormat._internal(2);
+
+  static XdrSCSpecEventDataFormat decode(XdrDataInputStream stream) {
+    int value = stream.readInt();
+    switch (value) {
+      case 0:
+        return SC_SPEC_EVENT_DATA_FORMAT_SINGLE_VALUE;
+      case 1:
+        return SC_SPEC_EVENT_DATA_FORMAT_VEC;
+      case 2:
+        return SC_SPEC_EVENT_DATA_FORMAT_MAP;
+      default:
+        throw Exception("Unknown enum value: $value");
+    }
+  }
+
+  static void encode(
+      XdrDataOutputStream stream, XdrSCSpecEventDataFormat value) {
+    stream.writeInt(value.value);
+  }
+}
+
+class XdrSCSpecEventParamV0 {
+  String _doc;
+  String get doc => this._doc;
+  set doc(String value) => this._doc = value;
+
+  String _name; // symbol
+  String get name => this._name;
+  set name(String value) => this._name = value;
+
+  XdrSCSpecTypeDef _type;
+  XdrSCSpecTypeDef get type => this._type;
+  set type(XdrSCSpecTypeDef value) => this._type = value;
+
+  XdrSCSpecEventParamLocationV0 _location;
+  XdrSCSpecEventParamLocationV0 get location => this._location;
+  set location(XdrSCSpecEventParamLocationV0 value) => this._location = value;
+
+  XdrSCSpecEventParamV0(this._doc, this._name, this._type, this._location);
+
+  static void encode(
+      XdrDataOutputStream stream, XdrSCSpecEventParamV0 encoded) {
+    stream.writeString(encoded.doc);
+    stream.writeString(encoded.name);
+    XdrSCSpecTypeDef.encode(stream, encoded.type);
+    XdrSCSpecEventParamLocationV0.encode(stream, encoded.location);
+  }
+
+  static XdrSCSpecEventParamV0 decode(XdrDataInputStream stream) {
+    final doc = stream.readString();
+    final name = stream.readString();
+    final type = XdrSCSpecTypeDef.decode(stream);
+    final location = XdrSCSpecEventParamLocationV0.decode(stream);
+
+    return XdrSCSpecEventParamV0(doc, name, type, location);
+  }
+}
+
+class XdrSCSpecEventV0 {
+  String _doc;
+  String get doc => this._doc;
+  set doc(String value) => this._doc = value;
+
+  String _lib;
+  String get lib => this._lib;
+  set lib(String value) => this._lib = value;
+
+  String _name; // symbol
+  String get name => this._name;
+  set name(String value) => this._name = value;
+
+  List<String> _prefixTopics;
+  List<String> get prefixTopics => this._prefixTopics;
+  set prefixTopics(List<String> value) => this._prefixTopics = value;
+
+  List<XdrSCSpecEventParamV0> _params;
+  List<XdrSCSpecEventParamV0> get params => this._params;
+  set inputs(List<XdrSCSpecEventParamV0> value) => this._params = value;
+
+  XdrSCSpecEventDataFormat _dataFormat;
+  XdrSCSpecEventDataFormat get dataFormat => this._dataFormat;
+  set dataFormat(XdrSCSpecEventDataFormat value) => this._dataFormat = value;
+
+  XdrSCSpecEventV0(this._doc, this._lib, this._name, this._prefixTopics,
+      this._params, this._dataFormat);
+
+  static void encode(XdrDataOutputStream stream, XdrSCSpecEventV0 encoded) {
+    stream.writeString(encoded.doc);
+    stream.writeString(encoded.lib);
+    stream.writeString(encoded.name);
+
+    int prefixTopicsSize = encoded.prefixTopics.length;
+    stream.writeInt(prefixTopicsSize);
+    for (int i = 0; i < prefixTopicsSize; i++) {
+      stream.writeString(encoded.prefixTopics[i]);
+    }
+
+    int paramsSize = encoded.params.length;
+    stream.writeInt(paramsSize);
+    for (int i = 0; i < paramsSize; i++) {
+      XdrSCSpecEventParamV0.encode(stream, encoded.params[i]);
+    }
+
+    XdrSCSpecEventDataFormat.encode(stream, encoded.dataFormat);
+  }
+
+  static XdrSCSpecEventV0 decode(XdrDataInputStream stream) {
+    final doc = stream.readString();
+    final lib = stream.readString();
+    final name = stream.readString();
+
+    int prefixTopicsSize = stream.readInt();
+    List<String> prefixTopics = List<String>.empty(growable: true);
+    for (int i = 0; i < prefixTopicsSize; i++) {
+      prefixTopics.add(stream.readString());
+    }
+
+    int paramsSize = stream.readInt();
+    List<XdrSCSpecEventParamV0> params =
+        List<XdrSCSpecEventParamV0>.empty(growable: true);
+    for (int i = 0; i < paramsSize; i++) {
+      params.add(XdrSCSpecEventParamV0.decode(stream));
+    }
+
+    final dataFormat = XdrSCSpecEventDataFormat.decode(stream);
+
+    return XdrSCSpecEventV0(doc, lib, name, prefixTopics, params, dataFormat);
+  }
+}
+
 class XdrSCSpecEntryKind {
   final _value;
   const XdrSCSpecEntryKind._internal(this._value);
@@ -2060,6 +2878,7 @@ class XdrSCSpecEntryKind {
       const XdrSCSpecEntryKind._internal(3);
   static const SC_SPEC_ENTRY_UDT_ERROR_ENUM_V0 =
       const XdrSCSpecEntryKind._internal(4);
+  static const SC_SPEC_ENTRY_EVENT_V0 = const XdrSCSpecEntryKind._internal(5);
 
   static XdrSCSpecEntryKind decode(XdrDataInputStream stream) {
     int value = stream.readInt();
@@ -2074,6 +2893,8 @@ class XdrSCSpecEntryKind {
         return SC_SPEC_ENTRY_UDT_ENUM_V0;
       case 4:
         return SC_SPEC_ENTRY_UDT_ERROR_ENUM_V0;
+      case 5:
+        return SC_SPEC_ENTRY_EVENT_V0;
       default:
         throw Exception("Unknown enum value: $value");
     }
@@ -2111,6 +2932,10 @@ class XdrSCSpecEntry {
   set udtErrorEnumV0(XdrSCSpecUDTErrorEnumV0? value) =>
       this._udtErrorEnumV0 = value;
 
+  XdrSCSpecEventV0? _eventV0;
+  XdrSCSpecEventV0? get eventV0 => this._eventV0;
+  set eventV0(XdrSCSpecEventV0? value) => this._eventV0 = value;
+
   static void encode(XdrDataOutputStream stream, XdrSCSpecEntry encoded) {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
@@ -2128,6 +2953,9 @@ class XdrSCSpecEntry {
         break;
       case XdrSCSpecEntryKind.SC_SPEC_ENTRY_UDT_ERROR_ENUM_V0:
         XdrSCSpecUDTErrorEnumV0.encode(stream, encoded.udtErrorEnumV0!);
+        break;
+      case XdrSCSpecEntryKind.SC_SPEC_ENTRY_EVENT_V0:
+        XdrSCSpecEventV0.encode(stream, encoded.eventV0!);
         break;
     }
   }
@@ -2150,6 +2978,9 @@ class XdrSCSpecEntry {
       case XdrSCSpecEntryKind.SC_SPEC_ENTRY_UDT_ERROR_ENUM_V0:
         decoded.udtErrorEnumV0 = XdrSCSpecUDTErrorEnumV0.decode(stream);
         break;
+      case XdrSCSpecEntryKind.SC_SPEC_ENTRY_EVENT_V0:
+        decoded.eventV0 = XdrSCSpecEventV0.decode(stream);
+        break;
     }
     return decoded;
   }
@@ -2170,6 +3001,8 @@ class XdrHostFunctionType {
       const XdrHostFunctionType._internal(1);
   static const HOST_FUNCTION_TYPE_UPLOAD_CONTRACT_WASM =
       const XdrHostFunctionType._internal(2);
+  static const HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2 =
+      const XdrHostFunctionType._internal(3);
 
   static XdrHostFunctionType decode(XdrDataInputStream stream) {
     int value = stream.readInt();
@@ -2180,6 +3013,8 @@ class XdrHostFunctionType {
         return HOST_FUNCTION_TYPE_CREATE_CONTRACT;
       case 2:
         return HOST_FUNCTION_TYPE_UPLOAD_CONTRACT_WASM;
+      case 3:
+        return HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2;
       default:
         throw Exception("Unknown enum value: $value");
     }
@@ -2266,6 +3101,22 @@ class XdrContractIDPreimage {
     }
     return decoded;
   }
+
+  static XdrContractIDPreimage forAddress(
+      XdrSCAddress address, Uint8List uInt256Salt) {
+    var result = XdrContractIDPreimage(
+        XdrContractIDPreimageType.CONTRACT_ID_PREIMAGE_FROM_ADDRESS);
+    result.address = address;
+    result.salt = XdrUint256(uInt256Salt);
+    return result;
+  }
+
+  static XdrContractIDPreimage forAsset(XdrAsset fromAsset) {
+    var result = XdrContractIDPreimage(
+        XdrContractIDPreimageType.CONTRACT_ID_PREIMAGE_FROM_ASSET);
+    result.fromAsset = fromAsset;
+    return result;
+  }
 }
 
 class XdrCreateContractArgs {
@@ -2289,6 +3140,47 @@ class XdrCreateContractArgs {
   static XdrCreateContractArgs decode(XdrDataInputStream stream) {
     return XdrCreateContractArgs(XdrContractIDPreimage.decode(stream),
         XdrContractExecutable.decode(stream));
+  }
+}
+
+class XdrCreateContractArgsV2 {
+  XdrContractIDPreimage _contractIDPreimage;
+  XdrContractIDPreimage get contractIDPreimage => this._contractIDPreimage;
+  set contractIDPreimage(XdrContractIDPreimage value) =>
+      this._contractIDPreimage = value;
+
+  XdrContractExecutable _executable;
+  XdrContractExecutable get executable => this._executable;
+  set executable(XdrContractExecutable value) => this._executable = value;
+
+  List<XdrSCVal> _constructorArgs;
+  List<XdrSCVal> get constructorArgs => this._constructorArgs;
+  set constructorArgs(List<XdrSCVal> value) => this._constructorArgs = value;
+
+  XdrCreateContractArgsV2(
+      this._contractIDPreimage, this._executable, this._constructorArgs);
+
+  static void encode(
+      XdrDataOutputStream stream, XdrCreateContractArgsV2 encoded) {
+    XdrContractIDPreimage.encode(stream, encoded.contractIDPreimage);
+    XdrContractExecutable.encode(stream, encoded.executable);
+    int argsSize = encoded.constructorArgs.length;
+    stream.writeInt(argsSize);
+    for (int i = 0; i < argsSize; i++) {
+      XdrSCVal.encode(stream, encoded.constructorArgs[i]);
+    }
+  }
+
+  static XdrCreateContractArgsV2 decode(XdrDataInputStream stream) {
+    var preimage = XdrContractIDPreimage.decode(stream);
+    var exec = XdrContractExecutable.decode(stream);
+    int constructorArgsSize = stream.readInt();
+    List<XdrSCVal> constructorArgs = List<XdrSCVal>.empty(growable: true);
+    for (int i = 0; i < constructorArgsSize; i++) {
+      constructorArgs.add(XdrSCVal.decode(stream));
+    }
+
+    return XdrCreateContractArgsV2(preimage, exec, constructorArgs);
   }
 }
 
@@ -2346,6 +3238,11 @@ class XdrHostFunction {
   set createContract(XdrCreateContractArgs? value) =>
       this._createContract = value;
 
+  XdrCreateContractArgsV2? _createContractV2;
+  XdrCreateContractArgsV2? get createContractV2 => this._createContractV2;
+  set createContractV2(XdrCreateContractArgsV2? value) =>
+      this._createContractV2 = value;
+
   XdrDataValue? _wasm;
   XdrDataValue? get wasm => this._wasm;
   set wasm(XdrDataValue? value) => this._wasm = value;
@@ -2364,6 +3261,9 @@ class XdrHostFunction {
       case XdrHostFunctionType.HOST_FUNCTION_TYPE_UPLOAD_CONTRACT_WASM:
         XdrDataValue.encode(stream, encoded.wasm!);
         break;
+      case XdrHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2:
+        XdrCreateContractArgsV2.encode(stream, encoded.createContractV2!);
+        break;
     }
   }
 
@@ -2379,6 +3279,9 @@ class XdrHostFunction {
         break;
       case XdrHostFunctionType.HOST_FUNCTION_TYPE_UPLOAD_CONTRACT_WASM:
         decoded.wasm = XdrDataValue.decode(stream);
+        break;
+      case XdrHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2:
+        decoded.createContractV2 = XdrCreateContractArgsV2.decode(stream);
         break;
     }
     return decoded;
@@ -2403,6 +3306,22 @@ class XdrHostFunction {
         XdrContractExecutableType.CONTRACT_EXECUTABLE_WASM);
     cCode.wasmHash = XdrHash(Util.hexToBytes(wasmId));
     result.createContract = XdrCreateContractArgs(cId, cCode);
+    return result;
+  }
+
+  static XdrHostFunction forCreatingContractV2(XdrSCAddress address,
+      XdrUint256 salt, String wasmId, List<XdrSCVal> constructorArgs) {
+    XdrHostFunction result = XdrHostFunction(
+        XdrHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2);
+    XdrContractIDPreimage cId = XdrContractIDPreimage(
+        XdrContractIDPreimageType.CONTRACT_ID_PREIMAGE_FROM_ADDRESS);
+    cId.address = address;
+    cId.salt = salt;
+    XdrContractExecutable cCode = XdrContractExecutable(
+        XdrContractExecutableType.CONTRACT_EXECUTABLE_WASM);
+    cCode.wasmHash = XdrHash(Util.hexToBytes(wasmId));
+    result.createContractV2 =
+        XdrCreateContractArgsV2(cId, cCode, constructorArgs);
     return result;
   }
 
@@ -2437,6 +3356,22 @@ class XdrHostFunction {
     XdrHostFunction result =
         XdrHostFunction(XdrHostFunctionType.HOST_FUNCTION_TYPE_INVOKE_CONTRACT);
     result.invokeContract = args;
+    return result;
+  }
+
+  static XdrHostFunction forCreatingContractWithArgs(
+      XdrCreateContractArgs args) {
+    XdrHostFunction result =
+        XdrHostFunction(XdrHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT);
+    result.createContract = args;
+    return result;
+  }
+
+  static XdrHostFunction forCreatingContractV2WithArgs(
+      XdrCreateContractArgsV2 args) {
+    XdrHostFunction result = XdrHostFunction(
+        XdrHostFunctionType.HOST_FUNCTION_TYPE_CREATE_CONTRACT_V2);
+    result.createContractV2 = args;
     return result;
   }
 }
@@ -2567,8 +3502,7 @@ class XdrExtendFootprintTTLResultCode {
   static const EXTEND_FOOTPRINT_TTL_INSUFFICIENT_REFUNDABLE_FEE =
       const XdrExtendFootprintTTLResultCode._internal(-3);
 
-  static XdrExtendFootprintTTLResultCode decode(
-      XdrDataInputStream stream) {
+  static XdrExtendFootprintTTLResultCode decode(XdrDataInputStream stream) {
     int value = stream.readInt();
     switch (value) {
       case 0:
@@ -2593,8 +3527,7 @@ class XdrExtendFootprintTTLResultCode {
 class XdrExtendFootprintTTLResult {
   XdrExtendFootprintTTLResultCode _code;
   XdrExtendFootprintTTLResultCode get discriminant => this._code;
-  set discriminant(XdrExtendFootprintTTLResultCode value) =>
-      this._code = value;
+  set discriminant(XdrExtendFootprintTTLResultCode value) => this._code = value;
 
   XdrExtendFootprintTTLResult(this._code);
 
@@ -2602,10 +3535,8 @@ class XdrExtendFootprintTTLResult {
       XdrDataOutputStream stream, XdrExtendFootprintTTLResult encoded) {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
-      case XdrExtendFootprintTTLResultCode
-            .EXTEND_FOOTPRINT_TTL_SUCCESS:
-      case XdrExtendFootprintTTLResultCode
-            .EXTEND_FOOTPRINT_TTL_MALFORMED:
+      case XdrExtendFootprintTTLResultCode.EXTEND_FOOTPRINT_TTL_SUCCESS:
+      case XdrExtendFootprintTTLResultCode.EXTEND_FOOTPRINT_TTL_MALFORMED:
       case XdrExtendFootprintTTLResultCode
             .EXTEND_FOOTPRINT_TTL_RESOURCE_LIMIT_EXCEEDED:
       case XdrExtendFootprintTTLResultCode
@@ -2620,10 +3551,8 @@ class XdrExtendFootprintTTLResult {
     XdrExtendFootprintTTLResult decoded = XdrExtendFootprintTTLResult(
         XdrExtendFootprintTTLResultCode.decode(stream));
     switch (decoded.discriminant) {
-      case XdrExtendFootprintTTLResultCode
-            .EXTEND_FOOTPRINT_TTL_SUCCESS:
-      case XdrExtendFootprintTTLResultCode
-            .EXTEND_FOOTPRINT_TTL_MALFORMED:
+      case XdrExtendFootprintTTLResultCode.EXTEND_FOOTPRINT_TTL_SUCCESS:
+      case XdrExtendFootprintTTLResultCode.EXTEND_FOOTPRINT_TTL_MALFORMED:
       case XdrExtendFootprintTTLResultCode
             .EXTEND_FOOTPRINT_TTL_RESOURCE_LIMIT_EXCEEDED:
       case XdrExtendFootprintTTLResultCode

@@ -7,43 +7,157 @@ import '../../requests/request_builder.dart';
 import '../../responses/response.dart';
 import '../../util.dart';
 
-/// Implements SEP-0006 - Deposit and Withdrawal API
-/// See <a href="https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0006.md" target="_blank">Deposit and Withdrawal API</a>
+/// Implements SEP-0006 Programmatic Deposit and Withdrawal API.
+///
+/// This service implements SEP-0006 version 4.3.0, which defines a non-interactive
+/// protocol for deposits and withdrawals between Stellar assets and external systems
+/// (fiat, crypto, etc.). Unlike SEP-0024's interactive flow, SEP-0006 is designed
+/// for programmatic integration where all required information can be provided in
+/// API requests.
+///
+/// Typical workflow:
+/// 1. Authenticate with SEP-10 WebAuth to get JWT token
+/// 2. Call /info to discover supported assets and required fields
+/// 3. Call /deposit or /withdraw with required parameters
+/// 4. Server returns deposit address or withdrawal details
+/// 5. Poll /transactions or /transaction for status updates
+///
+/// Use SEP-0006 when:
+/// - You can collect all required information programmatically
+/// - You don't want to use webviews or popups
+/// - You need full control over the user experience
+///
+/// Use SEP-0024 instead when:
+/// - Anchors require interactive KYC/verification
+/// - Complex multi-step workflows are needed
+/// - Anchors prefer to control the user interface
+///
+/// Example - Programmatic deposit:
+/// ```dart
+/// final service = await TransferServerService.fromDomain('testanchor.stellar.org');
+///
+/// // 1. Get anchor capabilities
+/// final info = await service.info(jwt: authToken);
+/// print('Supported assets: ${info.deposit.keys}');
+///
+/// // 2. Initiate deposit
+/// final request = DepositRequest()
+///   ..assetCode = 'USD'
+///   ..account = userAccountId
+///   ..jwt = authToken;
+///
+/// final response = await service.deposit(request);
+/// print('Deposit to: ${response.how}');
+/// print('Minimum amount: ${response.minAmount}');
+///
+/// // 3. Poll for transaction status
+/// final txResponse = await service.transaction(
+///   id: response.id,
+///   jwt: authToken,
+/// );
+/// print('Status: ${txResponse.transaction.status}');
+/// ```
+///
+/// Example - Programmatic withdrawal:
+/// ```dart
+/// final request = WithdrawRequest()
+///   ..assetCode = 'USD'
+///   ..type = 'bank_account'
+///   ..dest = 'account_number_here'
+///   ..destExtra = 'routing_number_here'
+///   ..jwt = authToken;
+///
+/// final response = await service.withdraw(request);
+/// print('Withdrawal ID: ${response.id}');
+/// print('Account to send from: ${response.accountId}');
+/// ```
+///
+/// See also:
+/// - [SEP-0006 Specification](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0006.md)
+/// - [TransferServerSEP24Service] for interactive deposits/withdrawals
+/// - [WebAuth] for obtaining JWT tokens (SEP-10)
 class TransferServerService {
   late String _transferServiceAddress;
-  http.Client httpClient = http.Client();
+  late http.Client httpClient;
+  Map<String, String>? httpRequestHeaders;
 
+  /// Creates a TransferServerService instance with the specified transfer server address.
+  ///
+  /// Use [fromDomain] instead if you want to automatically discover the transfer
+  /// server URL from an anchor's stellar.toml file.
+  ///
+  /// Parameters:
+  /// - [_transferServiceAddress] The base URL of the anchor's transfer server endpoint
+  /// - [httpClient] Optional custom HTTP client for making requests
+  /// - [httpRequestHeaders] Optional custom headers to include in all requests
+  ///
+  /// Example:
+  /// ```dart
+  /// final service = TransferServerService(
+  ///   'https://api.example.com/transfer',
+  ///   httpRequestHeaders: {'X-Custom-Header': 'value'}
+  /// );
+  /// ```
   TransferServerService(this._transferServiceAddress,
-      {http.Client? httpClient}) {
-    if (httpClient != null) {
-      this.httpClient = httpClient;
-    } else {
-      this.httpClient = http.Client();
-    }
+      {http.Client? httpClient, this.httpRequestHeaders}) {
+    this.httpClient = httpClient == null ? http.Client() : httpClient;
   }
 
+  /// Creates a TransferServerService by automatically discovering the transfer
+  /// server URL from an anchor's stellar.toml file.
+  ///
+  /// This is the recommended way to create a TransferServerService instance. It
+  /// fetches the anchor's stellar.toml file from the specified domain and extracts
+  /// the TRANSFER_SERVER URL, then creates a service instance with that URL.
+  ///
+  /// Parameters:
+  /// - [domain] The anchor's domain name (e.g., 'testanchor.stellar.org')
+  /// - [httpClient] Optional custom HTTP client for making requests
+  /// - [httpRequestHeaders] Optional custom headers to include in all requests
+  ///
+  /// Returns:
+  /// A configured [TransferServerService] instance ready to use.
+  ///
+  /// Throws:
+  /// - [Exception] if the stellar.toml file cannot be fetched
+  /// - [Exception] if the TRANSFER_SERVER field is not found in stellar.toml
+  ///
+  /// Example:
+  /// ```dart
+  /// final service = await TransferServerService.fromDomain(
+  ///   'testanchor.stellar.org'
+  /// );
+  /// final info = await service.info(jwt: authToken);
+  /// ```
   static Future<TransferServerService> fromDomain(String domain,
-      {http.Client? httpClient}) async {
-    StellarToml toml =
-        await StellarToml.fromDomain(domain, httpClient: httpClient);
+      {http.Client? httpClient,
+      Map<String, String>? httpRequestHeaders}) async {
+    StellarToml toml = await StellarToml.fromDomain(domain,
+        httpClient: httpClient, httpRequestHeaders: httpRequestHeaders);
     String? transferServer = toml.generalInformation.transferServer;
     checkNotNull(transferServer,
         "transfer server not found in stellar toml of domain " + domain);
-    return TransferServerService(transferServer!, httpClient: httpClient);
+    return TransferServerService(transferServer!,
+        httpClient: httpClient, httpRequestHeaders: httpRequestHeaders);
   }
 
-  /// Get basic info from the anchor about what their TRANSFER_SERVER supports.
-  /// [language] (optional) Defaults to en if not specified or if the specified
-  /// language is not supported. Language code specified using RFC 4646.
-  /// Error fields and other human readable messages in the response should
-  /// be in this language.
-  /// [jwt] token previously received from the anchor via the SEP-10
-  /// authentication flow
+  /// Retrieves basic information about the anchor's transfer server capabilities.
+  ///
+  /// Queries the /info endpoint to discover which assets the anchor supports for
+  /// deposit and withdrawal operations, along with required fields and fee structure
+  /// for each asset.
+  ///
+  /// Parameters:
+  /// - [language] Language code for error messages using RFC 4646 (defaults to 'en')
+  /// - [jwt] JWT token from SEP-10 authentication
+  ///
+  /// Returns: Information about supported assets and their requirements
   Future<InfoResponse> info({String? language, String? jwt}) async {
     Uri serverURI = Util.appendEndpointToUrl(_transferServiceAddress, 'info');
 
-    _InfoRequestBuilder requestBuilder =
-        _InfoRequestBuilder(httpClient, serverURI);
+    _InfoRequestBuilder requestBuilder = _InfoRequestBuilder(
+        httpClient, serverURI,
+        httpRequestHeaders: this.httpRequestHeaders);
 
     final Map<String, String> queryParams = {};
 
@@ -57,27 +171,33 @@ class TransferServerService {
     return response;
   }
 
-  /// A deposit is when a user sends an external token (BTC via Bitcoin,
-  /// USD via bank transfer, etc...) to an address held by an anchor. In turn,
-  /// the anchor sends an equal amount of tokens on the Stellar network
-  /// (minus fees) to the user's Stellar account.
+  /// Initiates a deposit of an external asset to receive the equivalent Stellar asset.
   ///
-  /// If the anchor supports SEP-38 quotes, it can also provide a bridge
-  /// between non-equivalent tokens. For example, the anchor can receive ARS
-  /// via bank transfer and in return send the equivalent value (minus fees)
-  /// as USDC on the Stellar network to the user's Stellar account.
-  /// That kind of deposit is covered in GET /deposit-exchange.
+  /// A deposit occurs when a user sends an external asset (BTC, USD via bank transfer,
+  /// etc.) to an address held by an anchor. The anchor then sends an equivalent amount
+  /// of the Stellar asset (minus fees) to the user's Stellar account.
   ///
-  /// The deposit endpoint allows a wallet to get deposit information from
-  /// an anchor, so a user has all the information needed to initiate a deposit.
-  /// It also lets the anchor specify additional information (if desired) that
-  /// the user must submit via SEP-12 to be able to deposit.
+  /// For deposits involving asset conversion between non-equivalent tokens (e.g., ARS
+  /// to USDC), use the depositExchange method instead.
+  ///
+  /// Parameters:
+  /// - [request] Deposit request parameters including asset code, destination account, and optional fields
+  ///
+  /// Returns: Deposit instructions including how to send the external asset
+  ///
+  /// Throws:
+  /// - [CustomerInformationNeededException] if additional KYC information is required
+  /// - [CustomerInformationStatusException] if KYC status needs to be checked
+  /// - [AuthenticationRequiredException] if authentication is missing or invalid
   Future<DepositResponse> deposit(DepositRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'deposit');
 
-    _DepositRequestBuilder requestBuilder =
-        _DepositRequestBuilder(httpClient, serverURI);
+    _DepositRequestBuilder requestBuilder = _DepositRequestBuilder(
+      httpClient,
+      serverURI,
+      httpRequestHeaders: this.httpRequestHeaders,
+    );
 
     final Map<String, String> queryParams = {
       "asset_code": request.assetCode,
@@ -124,6 +244,9 @@ class TransferServerService {
     if (request.locationId != null) {
       queryParams["location_id"] = request.locationId!;
     }
+    if (request.extraFields != null) {
+      queryParams.addAll(request.extraFields!);
+    }
 
     try {
       return await requestBuilder
@@ -137,23 +260,31 @@ class TransferServerService {
     }
   }
 
-  /// If the anchor supports SEP-38 quotes, it can provide a deposit that makes
-  /// a bridge between non-equivalent tokens by receiving, for instance BRL
-  /// via bank transfer and in return sending the equivalent value (minus fees)
-  /// as USDC to the user's Stellar account.
+  /// Initiates a deposit with asset conversion between non-equivalent tokens.
   ///
-  /// The /deposit-exchange endpoint allows a wallet to get deposit information
-  /// from an anchor when the user intends to make a conversion between
-  /// non-equivalent tokens. With this endpoint, a user has all the information
-  /// needed to initiate a deposit and it also lets the anchor specify
-  /// additional information (if desired) that the user must submit via SEP-12.
+  /// Used when the anchor supports SEP-38 quotes and the user wants to deposit one
+  /// asset type and receive a different asset type on Stellar. For example, depositing
+  /// BRL via bank transfer and receiving USDC on the Stellar network.
+  ///
+  /// Parameters:
+  /// - [request] Deposit exchange request with source asset, destination asset, and amount
+  ///
+  /// Returns: Deposit instructions for the cross-asset deposit
+  ///
+  /// Throws:
+  /// - [CustomerInformationNeededException] if additional KYC information is required
+  /// - [CustomerInformationStatusException] if KYC status needs to be checked
+  /// - [AuthenticationRequiredException] if authentication is missing or invalid
   Future<DepositResponse> depositExchange(
       DepositExchangeRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'deposit-exchange');
 
-    _DepositRequestBuilder requestBuilder =
-        _DepositRequestBuilder(httpClient, serverURI);
+    _DepositRequestBuilder requestBuilder = _DepositRequestBuilder(
+      httpClient,
+      serverURI,
+      httpRequestHeaders: this.httpRequestHeaders,
+    );
 
     final Map<String, String> queryParams = {
       "destination_asset": request.destinationAsset,
@@ -202,6 +333,9 @@ class TransferServerService {
     if (request.locationId != null) {
       queryParams["location_id"] = request.locationId!;
     }
+    if (request.extraFields != null) {
+      queryParams.addAll(request.extraFields!);
+    }
 
     try {
       return await requestBuilder
@@ -215,26 +349,33 @@ class TransferServerService {
     }
   }
 
-  /// A withdraw is when a user redeems an asset currently on the
-  /// Stellar network for its equivalent off-chain asset via the Anchor.
-  /// For instance, a user redeeming their NGNT in exchange for fiat NGN.
+  /// Initiates a withdrawal to redeem a Stellar asset for its off-chain equivalent.
   ///
-  /// If the anchor supports SEP-38 quotes, it can also provide a bridge
-  /// between non-equivalent tokens. For example, the anchor can receive USDC
-  /// from the Stellar network and in return send the equivalent value
-  /// (minus fees) as NGN to the user's bank account.
-  /// That kind of withdrawal is covered in GET /withdraw-exchange.
+  /// A withdrawal occurs when a user redeems an asset on the Stellar network for its
+  /// equivalent off-chain asset via the anchor. For example, redeeming NGNT on Stellar
+  /// to receive fiat NGN in a bank account.
   ///
-  /// The /withdraw endpoint allows a wallet to get withdrawal information
-  /// from an anchor, so a user has all the information needed to initiate
-  /// a withdrawal. It also lets the anchor specify additional information
-  /// (if desired) that the user must submit via SEP-12 to be able to withdraw.
+  /// For withdrawals involving asset conversion between non-equivalent tokens (e.g., USDC
+  /// to NGN), use the withdrawExchange method instead.
+  ///
+  /// Parameters:
+  /// - [request] Withdrawal request parameters including asset code, withdrawal type, and destination
+  ///
+  /// Returns: Withdrawal instructions including the Stellar account to send funds to
+  ///
+  /// Throws:
+  /// - [CustomerInformationNeededException] if additional KYC information is required
+  /// - [CustomerInformationStatusException] if KYC status needs to be checked
+  /// - [AuthenticationRequiredException] if authentication is missing or invalid
   Future<WithdrawResponse> withdraw(WithdrawRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'withdraw');
 
-    _WithdrawRequestBuilder requestBuilder =
-        _WithdrawRequestBuilder(httpClient, serverURI);
+    _WithdrawRequestBuilder requestBuilder = _WithdrawRequestBuilder(
+      httpClient,
+      serverURI,
+      httpRequestHeaders: this.httpRequestHeaders,
+    );
 
     final Map<String, String> queryParams = {
       "asset_code": request.assetCode,
@@ -286,6 +427,9 @@ class TransferServerService {
     if (request.locationId != null) {
       queryParams["location_id"] = request.locationId!;
     }
+    if (request.extraFields != null) {
+      queryParams.addAll(request.extraFields!);
+    }
 
     try {
       return await requestBuilder
@@ -299,24 +443,31 @@ class TransferServerService {
     }
   }
 
-  /// If the anchor supports SEP-38 quotes, it can provide a withdraw that makes
-  /// a bridge between non-equivalent tokens by receiving, for instance USDC
-  /// from the Stellar network and in return sending the equivalent value
-  /// (minus fees) as NGN to the user's bank account.
+  /// Initiates a withdrawal with asset conversion between non-equivalent tokens.
   ///
-  /// The /withdraw-exchange endpoint allows a wallet to get withdraw
-  /// information from an anchor when the user intends to make a conversion
-  /// between non-equivalent tokens. With this endpoint, a user has all the
-  /// information needed to initiate a withdraw and it also lets the anchor
-  /// specify additional information (if desired) that the user must submit
-  /// via SEP-12.
+  /// Used when the anchor supports SEP-38 quotes and the user wants to withdraw one
+  /// asset type from Stellar and receive a different asset type off-chain. For example,
+  /// sending USDC from Stellar and receiving NGN in a bank account.
+  ///
+  /// Parameters:
+  /// - [request] Withdrawal exchange request with source asset, destination asset, and amount
+  ///
+  /// Returns: Withdrawal instructions for the cross-asset withdrawal
+  ///
+  /// Throws:
+  /// - [CustomerInformationNeededException] if additional KYC information is required
+  /// - [CustomerInformationStatusException] if KYC status needs to be checked
+  /// - [AuthenticationRequiredException] if authentication is missing or invalid
   Future<WithdrawResponse> withdrawExchange(
       WithdrawExchangeRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'withdraw-exchange');
 
-    _WithdrawRequestBuilder requestBuilder =
-        _WithdrawRequestBuilder(httpClient, serverURI);
+    _WithdrawRequestBuilder requestBuilder = _WithdrawRequestBuilder(
+      httpClient,
+      serverURI,
+      httpRequestHeaders: this.httpRequestHeaders,
+    );
 
     final Map<String, String> queryParams = {
       "source_asset": request.sourceAsset,
@@ -370,6 +521,9 @@ class TransferServerService {
     if (request.locationId != null) {
       queryParams["location_id"] = request.locationId!;
     }
+    if (request.extraFields != null) {
+      queryParams.addAll(request.extraFields!);
+    }
 
     try {
       return await requestBuilder
@@ -383,6 +537,7 @@ class TransferServerService {
     }
   }
 
+  /// Handles HTTP 403 Forbidden responses by parsing error type and throwing appropriate exception.
   _handleForbiddenResponse(ErrorResponse e) {
     Map<String, dynamic>? res = json.decode(e.body);
     if (res != null && res["type"] != null) {
@@ -399,11 +554,42 @@ class TransferServerService {
     }
   }
 
+  /// Retrieves the fee structure for deposit or withdrawal operations.
+  ///
+  /// This endpoint allows wallets to query the fee that would be charged for
+  /// a given deposit or withdrawal operation before initiating it. Anchors can
+  /// provide different fee structures based on the asset, operation type, and
+  /// transaction amount.
+  ///
+  /// Parameters:
+  /// - [request] A [FeeRequest] containing operation details including:
+  ///   - operation: Either 'deposit' or 'withdraw'
+  ///   - assetCode: The asset code for the transaction
+  ///   - amount: The transaction amount
+  ///   - type: Optional deposit/withdrawal type
+  ///   - jwt: JWT token from SEP-10 authentication
+  ///
+  /// Returns:
+  /// A [FeeResponse] containing the calculated fee amount.
+  ///
+  /// Example:
+  /// ```dart
+  /// final feeRequest = FeeRequest(
+  ///   operation: 'withdraw',
+  ///   assetCode: 'USD',
+  ///   amount: 100,
+  ///   jwt: authToken,
+  /// );
+  ///
+  /// final feeResponse = await service.fee(feeRequest);
+  /// print('Fee: ${feeResponse.fee} ${feeRequest.assetCode}');
+  /// ```
   Future<FeeResponse> fee(FeeRequest request) async {
     Uri serverURI = Util.appendEndpointToUrl(_transferServiceAddress, 'fee');
 
-    _FeeRequestBuilder requestBuilder =
-        _FeeRequestBuilder(httpClient, serverURI);
+    _FeeRequestBuilder requestBuilder = _FeeRequestBuilder(
+        httpClient, serverURI,
+        httpRequestHeaders: this.httpRequestHeaders);
 
     final Map<String, String> queryParams = {
       "operation": request.operation,
@@ -422,19 +608,27 @@ class TransferServerService {
     return response;
   }
 
-  /// The transaction history endpoint helps anchors enable a better
-  /// experience for users using an external wallet.
-  /// With it, wallets can display the status of deposits and withdrawals
-  /// while they process and a history of past transactions with the anchor.
-  /// It's only for transactions that are deposits to or withdrawals from
-  /// the anchor.
+  /// Retrieves transaction history for an account with the anchor.
+  ///
+  /// Queries the /transactions endpoint to get the status of deposits and withdrawals
+  /// while they process, as well as a history of past transactions. Only returns
+  /// transactions that are deposits to or withdrawals from the anchor.
+  ///
+  /// Parameters:
+  /// - [request] Transaction history request with account, asset code, and optional filters
+  ///
+  /// Returns: List of transactions with their current status and details
   Future<AnchorTransactionsResponse> transactions(
       AnchorTransactionsRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'transactions');
 
     _AnchorTransactionsRequestBuilder requestBuilder =
-        _AnchorTransactionsRequestBuilder(httpClient, serverURI);
+        _AnchorTransactionsRequestBuilder(
+      httpClient,
+      serverURI,
+      httpRequestHeaders: this.httpRequestHeaders,
+    );
 
     final Map<String, String> queryParams = {
       "asset_code": request.assetCode,
@@ -458,7 +652,7 @@ class TransferServerService {
     }
 
     if (request.lang != null) {
-      queryParams["lang"] = request.kind!;
+      queryParams["lang"] = request.lang!;
     }
 
     AnchorTransactionsResponse response = await requestBuilder
@@ -468,15 +662,24 @@ class TransferServerService {
     return response;
   }
 
-  /// The transaction endpoint enables clients to query/validate a
-  /// specific transaction at an anchor.
+  /// Retrieves details for a specific transaction at the anchor.
+  ///
+  /// Queries the /transaction endpoint to get the current status and details of
+  /// a specific deposit or withdrawal transaction. Can query by transaction ID,
+  /// Stellar transaction ID, or external transaction ID.
+  ///
+  /// Parameters:
+  /// - [request] Transaction query request with at least one identifier (id, stellarTransactionId, or externalTransactionId)
+  ///
+  /// Returns: Current status and details of the requested transaction
   Future<AnchorTransactionResponse> transaction(
       AnchorTransactionRequest request) async {
     Uri serverURI =
         Util.appendEndpointToUrl(_transferServiceAddress, 'transaction');
 
     _AnchorTransactionRequestBuilder requestBuilder =
-        _AnchorTransactionRequestBuilder(httpClient, serverURI);
+        _AnchorTransactionRequestBuilder(httpClient, serverURI,
+            httpRequestHeaders: this.httpRequestHeaders);
 
     final Map<String, String> queryParams = {};
 
@@ -499,15 +702,50 @@ class TransferServerService {
     return response;
   }
 
+  /// Updates transaction information with additional fields requested by the anchor.
+  ///
+  /// This endpoint allows clients to update a transaction with additional information
+  /// that the anchor has requested. This is typically used when the anchor needs
+  /// extra details about the transaction after it has been initiated, such as
+  /// additional KYC information or transaction-specific details.
+  ///
+  /// Parameters:
+  /// - [request] A [PatchTransactionRequest] containing:
+  ///   - id: The transaction ID to update
+  ///   - fields: Map of field names to values being updated
+  ///   - jwt: JWT token from SEP-10 authentication
+  ///
+  /// Returns:
+  /// An HTTP response indicating success or failure of the update.
+  ///
+  /// Throws:
+  /// - [Exception] if request.fields is null
+  ///
+  /// Example:
+  /// ```dart
+  /// final patchRequest = PatchTransactionRequest(
+  ///   id: 'transaction-id-123',
+  ///   fields: {
+  ///     'dest': 'GB123...',
+  ///     'dest_extra': 'memo-value',
+  ///   },
+  ///   jwt: authToken,
+  /// );
+  ///
+  /// final response = await service.patchTransaction(patchRequest);
+  /// if (response.statusCode == 200) {
+  ///   print('Transaction updated successfully');
+  /// }
+  /// ```
   Future<http.Response> patchTransaction(
       PatchTransactionRequest request) async {
-    checkNotNull(request.id, "request.id cannot be null");
     checkNotNull(request.fields, "request.fields cannot be null");
     Uri serverURI = Util.appendEndpointToUrl(
         _transferServiceAddress, 'transactions/${request.id}');
 
     _PatchTransactionRequestBuilder requestBuilder =
-        _PatchTransactionRequestBuilder(httpClient, serverURI);
+        _PatchTransactionRequestBuilder(httpClient, serverURI,
+            httpRequestHeaders: this.httpRequestHeaders);
 
     http.Response response =
         await requestBuilder.forFields(request.fields!).execute(request.jwt);
@@ -515,6 +753,34 @@ class TransferServerService {
   }
 }
 
+/// Request parameters for initiating a deposit transaction.
+///
+/// A deposit occurs when a user sends an external asset (fiat via bank transfer,
+/// crypto from another blockchain, etc.) to an anchor, and the anchor sends an
+/// equivalent amount of the corresponding Stellar asset to the user's account.
+///
+/// This class encapsulates all parameters needed to initiate a deposit via the
+/// SEP-0006 /deposit endpoint. At minimum, the asset code and destination Stellar
+/// account must be provided. Additional parameters allow for specifying memo values,
+/// deposit type, amount, KYC identifiers, and localization preferences.
+///
+/// Example:
+/// ```dart
+/// final request = DepositRequest(
+///   assetCode: 'USD',
+///   account: 'GXXXXXXX...',
+///   type: 'bank_account',
+///   amount: '100.00',
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.deposit(request);
+/// print('Deposit instructions: ${response.how}');
+/// ```
+///
+/// See also:
+/// - [DepositExchangeRequest] for deposits involving asset conversion
+/// - [TransferServerService.deposit] method that uses this request
 class DepositRequest {
   /// The code of the on-chain asset the user wants to get from the Anchor
   /// after doing an off-chain deposit. The value passed must match one of the
@@ -595,9 +861,34 @@ class DepositRequest {
   /// (optional) id of the chosen location to drop off cash
   String? locationId;
 
+  /// (optional) can be used to provide extra fields for the request.
+  /// E.g. required fields from the /info endpoint that are not covered by
+  /// the standard parameters.
+  Map<String, String>? extraFields;
+
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a DepositRequest with asset code, destination account, and optional parameters.
+  ///
+  /// Parameters:
+  /// - [assetCode] The on-chain asset code the user wants to receive after depositing
+  /// - [account] The Stellar or muxed account ID where the asset will be sent
+  /// - [memoType] Optional memo type to attach to the Stellar payment (text, id, or hash)
+  /// - [memo] Optional memo value to attach to the transaction
+  /// - [emailAddress] Optional email address for deposit updates from the anchor
+  /// - [type] Optional deposit method type (e.g., SEPA, SWIFT) if anchor supports multiple
+  /// - [walletName] Optional wallet name for display (deprecated, use client_domain instead)
+  /// - [walletUrl] Optional wallet URL for notifications (deprecated, use client_domain instead)
+  /// - [lang] Optional language code for error messages (defaults to 'en')
+  /// - [onChangeCallback] Optional URL where anchor should POST transaction status updates
+  /// - [amount] Optional deposit amount to help anchor determine KYC requirements
+  /// - [countryCode] Optional ISO 3166-1 alpha-3 country code of user's address
+  /// - [claimableBalanceSupported] Optional flag indicating if client supports claimable balances
+  /// - [customerId] Optional SEP-12 customer ID for off-chain account association
+  /// - [locationId] Optional location ID for cash drop-off
+  /// - [extraFields] Optional additional fields required by the anchor
+  /// - [jwt] JWT token from SEP-10 authentication flow
   DepositRequest(
       {required this.assetCode,
       required this.account,
@@ -614,6 +905,7 @@ class DepositRequest {
       this.claimableBalanceSupported,
       this.customerId,
       this.locationId,
+      this.extraFields,
       this.jwt});
 }
 
@@ -651,9 +943,22 @@ class DepositResponse extends Response {
   /// and its values are DepositInstruction objects.
   Map<String, DepositInstruction>? instructions;
 
+  /// Creates a DepositResponse with deposit instructions, ID, fees, amount limits, and metadata.
+  ///
+  /// Parameters:
+  /// - [how] Deprecated terse instructions for how to deposit the asset
+  /// - [id] The anchor's transaction ID for tracking deposit status
+  /// - [eta] Estimated time in seconds until deposit is credited
+  /// - [minAmount] Minimum deposit amount accepted by the anchor
+  /// - [maxAmount] Maximum deposit amount accepted by the anchor
+  /// - [feeFixed] Fixed fee amount in units of the deposited asset
+  /// - [feePercent] Percentage fee in percentage points
+  /// - [extraInfo] Additional information about the deposit process
+  /// - [instructions] Map of SEP-9 financial account fields to deposit instructions
   DepositResponse(this.how, this.id, this.eta, this.minAmount, this.maxAmount,
       this.feeFixed, this.feePercent, this.extraInfo, this.instructions);
 
+  /// Constructs a DepositResponse from JSON returned by deposit or deposit-exchange endpoint.
   factory DepositResponse.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? instructionsJson =
         json['instructions'] == null ? null : json['instructions'];
@@ -681,6 +986,14 @@ class DepositResponse extends Response {
   }
 }
 
+/// Instructions for completing an off-chain deposit.
+///
+/// Provides specific details about how to complete a deposit, typically
+/// containing account numbers, routing codes, or other payment identifiers
+/// needed to send funds to the anchor.
+///
+/// See also:
+/// - [DepositResponse] which contains a map of these instructions
 class DepositInstruction {
   /// The value of the field.
   String value;
@@ -690,70 +1003,115 @@ class DepositInstruction {
   /// in the SEP-9 standard.
   String description;
 
+  /// Creates a deposit instruction with value and description.
+  ///
+  /// Parameters:
+  /// - [value] The actual value for this deposit instruction field
+  /// - [description] Human-readable description of what this field represents
   DepositInstruction(this.value, this.description);
 
+  /// Creates a DepositInstruction from JSON returned by the anchor.
   factory DepositInstruction.fromJson(Map<String, dynamic> json) =>
       DepositInstruction(json['value'], json['description']);
 }
 
+/// Additional information from the anchor.
+///
+/// Contains optional messages or additional details that an anchor wants to
+/// communicate to the user about their transaction.
+///
+/// See also:
+/// - [DepositResponse], [WithdrawResponse] which may include extra info
 class ExtraInfo extends Response {
   String? message;
 
+  /// Creates ExtraInfo with an optional message from the anchor.
   ExtraInfo(this.message);
 
+  /// Constructs ExtraInfo from JSON returned by deposit or withdraw response.
   factory ExtraInfo.fromJson(Map<String, dynamic> json) =>
       ExtraInfo(json['message']);
 }
 
 // Requests the deposit data.
 class _DepositRequestBuilder extends RequestBuilder {
-  _DepositRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _DepositRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the deposit request.
   _DepositRequestBuilder forQueryParameters(Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes deposit request with optional JWT authentication.
   static Future<DepositResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
     TypeToken<DepositResponse> type = TypeToken<DepositResponse>();
     ResponseHandler<DepositResponse> responseHandler =
         ResponseHandler<DepositResponse>(type);
 
-    final Map<String, String> depositHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      depositHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> depositHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
+
     return await httpClient.get(uri, headers: depositHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the deposit request using configured parameters and authentication.
   Future<DepositResponse> execute(String? jwt) {
     return _DepositRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Response indicating additional customer information is needed.
+///
+/// When an anchor needs more KYC information before processing a transaction,
+/// this response specifies which fields must be provided via SEP-12.
+///
+/// See also:
+/// - [CustomerInformationNeededException] which wraps this response
+/// - SEP-12 for the customer information protocol
 class CustomerInformationNeededResponse {
   /// A list of field names that need to be transmitted via
   /// SEP-12 for the deposit to proceed.
   List<String>? fields;
 
+  /// Creates a CustomerInformationNeededResponse with required field names.
   CustomerInformationNeededResponse(this.fields);
 
+  /// Constructs a CustomerInformationNeededResponse from JSON error response.
   factory CustomerInformationNeededResponse.fromJson(
           Map<String, dynamic> json) =>
       CustomerInformationNeededResponse(
           json['fields'] == null ? null : List<String>.from(json['fields']));
 }
 
+/// Exception thrown when the anchor requires additional customer information.
+///
+/// This exception is thrown when a deposit or withdrawal request requires
+/// additional KYC fields to be submitted via SEP-12 before the transaction
+/// can proceed.
+///
+/// See also:
+/// - [CustomerInformationNeededResponse] for the details
+/// - SEP-12 for submitting the required customer information
 class CustomerInformationNeededException implements Exception {
   CustomerInformationNeededResponse _response;
 
+  /// Creates a CustomerInformationNeededException with the response detailing required fields.
   CustomerInformationNeededException(this._response);
 
+  /// Returns error message describing the required customer information fields.
   String toString() {
     List<String> fields = _response.fields!;
     return "The anchor needs more information about the customer and all the information can be received non-interactively via SEP-12. Fields: $fields";
@@ -762,6 +1120,15 @@ class CustomerInformationNeededException implements Exception {
   CustomerInformationNeededResponse get response => _response;
 }
 
+/// Response indicating the status of customer information processing.
+///
+/// When customer information has been submitted but is still being reviewed
+/// or has been rejected, this response provides the current status and
+/// additional details.
+///
+/// See also:
+/// - [CustomerInformationStatusException] which wraps this response
+/// - SEP-12 for the customer information protocol
 class CustomerInformationStatusResponse {
   /// Status of customer information processing. One of: pending, denied.
   String? status;
@@ -774,19 +1141,32 @@ class CustomerInformationStatusResponse {
   /// status will update.
   int? eta;
 
+  /// Creates a CustomerInformationStatusResponse with status, more info URL, and ETA.
   CustomerInformationStatusResponse(this.status, this.moreInfoUrl, this.eta);
 
+  /// Constructs a CustomerInformationStatusResponse from JSON error response.
   factory CustomerInformationStatusResponse.fromJson(
           Map<String, dynamic> json) =>
       CustomerInformationStatusResponse(
           json['status'], json['more_info_url'], convertInt(json['eta']));
 }
 
+/// Exception thrown when customer information is pending or denied.
+///
+/// This exception indicates that customer information has been submitted but
+/// is either still being processed (status: pending) or was not accepted
+/// (status: denied).
+///
+/// See also:
+/// - [CustomerInformationStatusResponse] for the status details
+/// - SEP-12 for the customer information protocol
 class CustomerInformationStatusException implements Exception {
   CustomerInformationStatusResponse _response;
 
+  /// Creates a CustomerInformationStatusException with the response containing status details.
   CustomerInformationStatusException(this._response);
 
+  /// Returns error message describing the customer information status and details.
   String toString() {
     String? status = _response.status;
     String? moreInfoUrl = _response.moreInfoUrl;
@@ -797,12 +1177,53 @@ class CustomerInformationStatusException implements Exception {
   CustomerInformationStatusResponse get response => _response;
 }
 
+/// Exception thrown when an endpoint requires authentication.
+///
+/// This exception indicates that the requested operation requires SEP-10
+/// authentication but no valid JWT token was provided or the provided token
+/// was invalid or expired.
+///
+/// See also:
+/// - SEP-10 for the authentication protocol
 class AuthenticationRequiredException implements Exception {
+  /// Returns error message indicating authentication is required.
   String toString() {
     return "The endpoint requires authentication.";
   }
 }
 
+/// Request parameters for initiating a deposit with asset conversion.
+///
+/// A deposit exchange allows a user to send an off-chain asset to an anchor
+/// and receive a different Stellar asset in return. For example, a user could
+/// deposit EUR via bank transfer and receive USDC on Stellar. This leverages
+/// SEP-38 quotes for the conversion rate.
+///
+/// This request requires coordination with SEP-38 for obtaining quotes. The
+/// conversion rate is locked in via the quoteId parameter, ensuring the user
+/// gets the agreed-upon rate if they complete the deposit before the quote expires.
+///
+/// Example:
+/// ```dart
+/// // First get a quote from SEP-38
+/// final quote = await sep38Service.postQuote(...);
+///
+/// // Then initiate deposit with the quote
+/// final request = DepositExchangeRequest(
+///   destinationAsset: 'USDC:GXXXXXXX...',
+///   sourceAsset: 'iso4217:EUR',
+///   amount: '100.00',
+///   account: 'GXXXXXXX...',
+///   quoteId: quote.id,
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.depositExchange(request);
+/// ```
+///
+/// See also:
+/// - [DepositRequest] for simple deposits without conversion
+/// - SEP-38 Quote API for obtaining conversion quotes
 class DepositExchangeRequest {
   /// The code of the on-chain asset the user wants to get from the Anchor
   /// after doing an off-chain deposit. The value passed must match one of the
@@ -902,9 +1323,36 @@ class DepositExchangeRequest {
   /// (optional) id of the chosen location to drop off cash
   String? locationId;
 
+  /// (optional) can be used to provide extra fields for the request.
+  /// E.g. required fields from the /info endpoint that are not covered by
+  /// the standard parameters.
+  Map<String, String>? extraFields;
+
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a DepositExchangeRequest with source and destination assets, amount, account, and optional parameters.
+  ///
+  /// Parameters:
+  /// - [destinationAsset] The on-chain asset code to receive after deposit and conversion
+  /// - [sourceAsset] The off-chain asset to deposit (SEP-38 Asset Identification Format)
+  /// - [amount] The amount of source asset to deposit
+  /// - [account] The Stellar or muxed account ID where the destination asset will be sent
+  /// - [quoteId] Optional SEP-38 quote ID to lock in the conversion rate
+  /// - [memoType] Optional memo type to attach to the Stellar payment (text, id, or hash)
+  /// - [memo] Optional memo value to attach to the transaction
+  /// - [emailAddress] Optional email address for deposit updates from the anchor
+  /// - [type] Optional deposit method type if anchor supports multiple methods
+  /// - [walletName] Optional wallet name for display (deprecated)
+  /// - [walletUrl] Optional wallet URL for notifications (deprecated)
+  /// - [lang] Optional language code for error messages
+  /// - [onChangeCallback] Optional URL where anchor should POST transaction status updates
+  /// - [countryCode] Optional ISO 3166-1 alpha-3 country code of user's address
+  /// - [claimableBalanceSupported] Optional flag indicating if client supports claimable balances
+  /// - [customerId] Optional SEP-12 customer ID for off-chain account association
+  /// - [locationId] Optional location ID for cash drop-off
+  /// - [extraFields] Optional additional fields required by the anchor
+  /// - [jwt] JWT token from SEP-10 authentication flow
   DepositExchangeRequest(
       {required this.destinationAsset,
       required this.sourceAsset,
@@ -923,9 +1371,39 @@ class DepositExchangeRequest {
       this.claimableBalanceSupported,
       this.customerId,
       this.locationId,
+      this.extraFields,
       this.jwt});
 }
 
+/// Request parameters for initiating a withdrawal transaction.
+///
+/// A withdrawal occurs when a user sends a Stellar asset to an anchor's account,
+/// and the anchor delivers the equivalent amount in an off-chain asset (fiat to
+/// bank account, crypto to external blockchain, cash pickup, etc.).
+///
+/// This class encapsulates all parameters needed to initiate a withdrawal via
+/// the SEP-0006 /withdraw endpoint. At minimum, the asset code and withdrawal
+/// type must be provided. Additional parameters specify destination details,
+/// refund information, and transaction preferences.
+///
+/// Example:
+/// ```dart
+/// final request = WithdrawRequest(
+///   assetCode: 'USD',
+///   type: 'bank_account',
+///   dest: '12345678',
+///   destExtra: '987654321',  // routing number
+///   amount: '100.00',
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.withdraw(request);
+/// print('Send ${response.amount} to account: ${response.accountId}');
+/// ```
+///
+/// See also:
+/// - [WithdrawExchangeRequest] for withdrawals involving asset conversion
+/// - [TransferServerService.withdraw] method that uses this request
 class WithdrawRequest {
   /// Code of the on-chain asset the user wants to withdraw.
   /// The value passed must match one of the codes listed in the /info response's withdraw object.
@@ -1021,9 +1499,36 @@ class WithdrawRequest {
   /// (optional) id of the chosen location to pick up cash
   String? locationId;
 
+  /// (optional) can be used to provide extra fields for the request.
+  /// E.g. required fields from the /info endpoint that are not covered by
+  /// the standard parameters.
+  Map<String, String>? extraFields;
+
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a WithdrawRequest with asset code, withdrawal type, and optional parameters.
+  ///
+  /// Parameters:
+  /// - [assetCode] The on-chain asset code to withdraw from Stellar
+  /// - [type] Withdrawal method type (crypto, bank_account, cash, mobile, bill_payment, etc.)
+  /// - [dest] Optional destination account (crypto address, bank account, IBAN, mobile, email)
+  /// - [destExtra] Optional extra withdrawal location info (memo, routing number, BIC, etc.)
+  /// - [account] Optional Stellar or muxed account to use as the withdrawal source
+  /// - [memo] Optional memo value for the Stellar transaction
+  /// - [memoType] Optional memo type (text, id, or hash)
+  /// - [walletName] Optional wallet name for display (deprecated)
+  /// - [walletUrl] Optional wallet URL for notifications (deprecated)
+  /// - [lang] Optional language code for error messages
+  /// - [onChangeCallback] Optional URL where anchor should POST transaction status updates
+  /// - [amount] Optional withdrawal amount to help anchor determine KYC requirements
+  /// - [countryCode] Optional ISO 3166-1 alpha-3 country code for KYC
+  /// - [refundMemo] Optional memo for refund payments if withdrawal fails
+  /// - [refundMemoType] Optional memo type for refund (id, text, or hash)
+  /// - [customerId] Optional SEP-12 customer ID for off-chain account association
+  /// - [locationId] Optional location ID for cash pickup
+  /// - [extraFields] Optional additional fields required by the anchor
+  /// - [jwt] JWT token from SEP-10 authentication flow
   WithdrawRequest(
       {required this.assetCode,
       required this.type,
@@ -1042,9 +1547,43 @@ class WithdrawRequest {
       this.refundMemoType,
       this.customerId,
       this.locationId,
+      this.extraFields,
       this.jwt});
 }
 
+/// Request parameters for initiating a withdrawal with asset conversion.
+///
+/// A withdrawal exchange allows a user to send a Stellar asset to an anchor
+/// and receive a different off-chain asset in return. For example, a user could
+/// send USDC on Stellar and receive EUR in their bank account. This leverages
+/// SEP-38 quotes for the conversion rate.
+///
+/// This request type combines withdrawal with currency conversion, requiring
+/// coordination with SEP-38 for obtaining quotes. The conversion rate is locked
+/// in via the quoteId parameter, ensuring the user gets the agreed-upon rate if
+/// they complete the withdrawal before the quote expires.
+///
+/// Example:
+/// ```dart
+/// // First get a quote from SEP-38
+/// final quote = await sep38Service.postQuote(...);
+///
+/// // Then initiate withdrawal with the quote
+/// final request = WithdrawExchangeRequest(
+///   sourceAsset: 'USDC:GXXXXXXX...',
+///   destinationAsset: 'iso4217:EUR',
+///   amount: '100.00',
+///   type: 'bank_account',
+///   quoteId: quote.id,
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.withdrawExchange(request);
+/// ```
+///
+/// See also:
+/// - [WithdrawRequest] for simple withdrawals without conversion
+/// - SEP-38 Quote API for obtaining conversion quotes
 class WithdrawExchangeRequest {
   /// Code of the on-chain asset the user wants to withdraw. The value passed
   /// must match one of the codes listed in the /info response's
@@ -1164,9 +1703,39 @@ class WithdrawExchangeRequest {
   /// (optional) id of the chosen location to pick up cash
   String? locationId;
 
+  /// (optional) can be used to provide extra fields for the request.
+  /// E.g. required fields from the /info endpoint that are not covered by
+  /// the standard parameters.
+  Map<String, String>? extraFields;
+
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a WithdrawExchangeRequest with source and destination assets, amount, type, and optional parameters.
+  ///
+  /// Parameters:
+  /// - [sourceAsset] The on-chain asset code to withdraw and convert from Stellar
+  /// - [destinationAsset] The off-chain asset to deliver (SEP-38 Asset Identification Format)
+  /// - [amount] The amount of source asset to withdraw
+  /// - [type] Withdrawal method type (crypto, bank_account, cash, mobile, bill_payment, etc.)
+  /// - [dest] Optional destination account (crypto address, bank account, IBAN, etc.)
+  /// - [destExtra] Optional extra withdrawal location info (memo, routing number, BIC, etc.)
+  /// - [quoteId] Optional SEP-38 quote ID to lock in the conversion rate
+  /// - [account] Optional Stellar or muxed account to use as the withdrawal source
+  /// - [memo] Optional memo value for the Stellar transaction
+  /// - [memoType] Optional memo type (text, id, or hash)
+  /// - [walletName] Optional wallet name for display (deprecated)
+  /// - [walletUrl] Optional wallet URL for notifications (deprecated)
+  /// - [lang] Optional language code for error messages
+  /// - [onChangeCallback] Optional URL where anchor should POST transaction status updates
+  /// - [countryCode] Optional ISO 3166-1 alpha-3 country code for KYC
+  /// - [claimableBalanceSupported] Optional flag indicating if client supports claimable balances
+  /// - [refundMemo] Optional memo for refund payments if withdrawal fails
+  /// - [refundMemoType] Optional memo type for refund (id, text, or hash)
+  /// - [customerId] Optional SEP-12 customer ID for off-chain account association
+  /// - [locationId] Optional location ID for cash pickup
+  /// - [extraFields] Optional additional fields required by the anchor
+  /// - [jwt] JWT token from SEP-10 authentication flow
   WithdrawExchangeRequest(
       {required this.sourceAsset,
       required this.destinationAsset,
@@ -1188,6 +1757,7 @@ class WithdrawExchangeRequest {
       this.refundMemoType,
       this.customerId,
       this.locationId,
+      this.extraFields,
       this.jwt});
 }
 
@@ -1231,6 +1801,19 @@ class WithdrawResponse extends Response {
   /// example: Bank Name.
   ExtraInfo? extraInfo;
 
+  /// Creates a WithdrawResponse with account details, memo, fee information, and optional extra info.
+  ///
+  /// Parameters:
+  /// - [accountId] The Stellar account to send the asset to for withdrawal
+  /// - [memoType] Type of memo to attach to the transaction (text, id, or hash)
+  /// - [memo] Value of memo to attach to the transaction
+  /// - [id] The anchor's transaction ID for tracking withdrawal status
+  /// - [eta] Estimated time in seconds until withdrawal is processed
+  /// - [minAmount] Minimum withdrawal amount accepted by the anchor
+  /// - [maxAmount] Maximum withdrawal amount accepted by the anchor
+  /// - [feeFixed] Fixed fee amount in units of the withdrawn asset
+  /// - [feePercent] Percentage fee in percentage points
+  /// - [extraInfo] Additional data needed for the withdrawal (e.g., bank name)
   WithdrawResponse(
       this.accountId,
       this.memoType,
@@ -1243,6 +1826,7 @@ class WithdrawResponse extends Response {
       this.feePercent,
       this.extraInfo);
 
+  /// Constructs a WithdrawResponse from JSON returned by transfer server.
   factory WithdrawResponse.fromJson(Map<String, dynamic> json) =>
       WithdrawResponse(
           json['account_id'],
@@ -1261,35 +1845,51 @@ class WithdrawResponse extends Response {
 
 // Requests the withdraw data.
 class _WithdrawRequestBuilder extends RequestBuilder {
-  _WithdrawRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _WithdrawRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the withdrawal request.
   _WithdrawRequestBuilder forQueryParameters(Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes withdrawal request with optional JWT authentication.
   static Future<WithdrawResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
     TypeToken<WithdrawResponse> type = TypeToken<WithdrawResponse>();
     ResponseHandler<WithdrawResponse> responseHandler =
         ResponseHandler<WithdrawResponse>(type);
 
-    final Map<String, String> withdrawHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      withdrawHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> withdrawHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.get(uri, headers: withdrawHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the withdrawal request using configured parameters and authentication.
   Future<WithdrawResponse> execute(String? jwt) {
     return _WithdrawRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Describes a field that needs to be provided for a transaction.
+///
+/// Anchors use this to specify additional fields required for deposits or
+/// withdrawals beyond the standard parameters. Each field includes a
+/// description and whether it's optional.
+///
+/// See also:
+/// - [DepositAsset], [WithdrawAsset] which contain maps of required fields
 class AnchorField {
   /// description of field to show to user.
   String? description;
@@ -1300,14 +1900,30 @@ class AnchorField {
   /// list of possible values for the field.
   List<String>? choices;
 
+  /// Creates a field definition for anchor deposit/withdrawal forms.
+  ///
+  /// Parameters:
+  /// - [description] Description of field to show to user
+  /// - [optional] Whether the field is optional (defaults to false if null)
+  /// - [choices] List of possible values for the field (null if free-form input)
   AnchorField(this.description, this.optional, this.choices);
 
+  /// Creates an AnchorField from JSON returned by the anchor.
   factory AnchorField.fromJson(Map<String, dynamic> json) => AnchorField(
       json['description'],
       json['optional'],
       json['choices'] == null ? null : List<String>.from(json['choices']));
 }
 
+/// Configuration for a deposit asset supported by the anchor.
+///
+/// Contains all the details about how deposits work for a specific asset,
+/// including whether it's enabled, authentication requirements, fee structure,
+/// transaction limits, and any additional fields required.
+///
+/// See also:
+/// - [InfoResponse] which contains a map of these for all supported assets
+/// - [DepositRequest] for initiating a deposit
 class DepositAsset {
   /// true if SEP-6 deposit for this asset is supported
   bool enabled;
@@ -1335,9 +1951,22 @@ class DepositAsset {
   /// KYC information should be supplied to the Anchor via SEP-12).
   Map<String, AnchorField>? fields;
 
+  /// Creates a deposit asset configuration for SEP-6 transfer operations.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether SEP-6 deposits are supported for this asset
+  /// - [authenticationRequired] Whether client must authenticate before deposits
+  /// - [feeFixed] Fixed flat fee for deposits in units of the Stellar asset
+  /// - [feePercent] Percentage fee for deposits in percentage points
+  /// - [minAmount] Minimum deposit amount accepted by the anchor
+  /// - [maxAmount] Maximum deposit amount accepted by the anchor
+  /// - [fields] Custom fields required for the deposit transaction
+  ///
+  /// Specifies the capabilities and constraints for depositing this asset through the anchor.
   DepositAsset(this.enabled, this.authenticationRequired, this.feeFixed,
       this.feePercent, this.minAmount, this.maxAmount, this.fields);
 
+  /// Creates a DepositAsset from JSON returned by the anchor's /info endpoint.
   factory DepositAsset.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? fieldsDynamic =
         json['fields'] == null ? null : json['fields'];
@@ -1365,6 +1994,20 @@ class DepositAsset {
   }
 }
 
+/// Configuration for a deposit-exchange asset supported by the anchor.
+///
+/// This class represents assets that can be deposited with simultaneous conversion
+/// to another asset on the Stellar network. Unlike standard [DepositAsset], this
+/// is used when the anchor supports deposit operations that include asset exchange
+/// as part of the transaction flow.
+///
+/// Used in SEP-38 quote-assisted deposit operations where users deposit one asset
+/// (e.g., USD) and receive a different asset (e.g., USDC) on Stellar.
+///
+/// See also:
+/// - [InfoResponse.depositExchangeAssets] which contains a map of these assets
+/// - [DepositAsset] for standard deposit configuration without exchange
+/// - [WithdrawExchangeAsset] for withdraw-exchange configuration
 class DepositExchangeAsset {
   /// true if SEP-6 deposit for this asset is supported
   bool enabled;
@@ -1378,8 +2021,17 @@ class DepositExchangeAsset {
   /// KYC information should be supplied to the Anchor via SEP-12).
   Map<String, AnchorField>? fields;
 
+  /// Creates a deposit-exchange asset configuration for SEP-6 and SEP-38 operations.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether SEP-6 deposit-exchange is supported for this asset
+  /// - [authenticationRequired] Whether client must authenticate before deposit-exchange
+  /// - [fields] Custom fields required for the deposit-exchange transaction
+  ///
+  /// Specifies capabilities for deposits that include asset conversion through quotes.
   DepositExchangeAsset(this.enabled, this.authenticationRequired, this.fields);
 
+  /// Creates a DepositExchangeAsset from JSON returned by the anchor's /info endpoint.
   factory DepositExchangeAsset.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? fieldsDynamic =
         json['fields'] == null ? null : json['fields'];
@@ -1402,6 +2054,15 @@ class DepositExchangeAsset {
   }
 }
 
+/// Configuration for a withdrawal asset supported by the anchor.
+///
+/// Contains all the details about how withdrawals work for a specific asset,
+/// including whether it's enabled, authentication requirements, fee structure,
+/// transaction limits, and supported withdrawal types with their required fields.
+///
+/// See also:
+/// - [InfoResponse] which contains a map of these for all supported assets
+/// - [WithdrawRequest] for initiating a withdrawal
 class WithdrawAsset {
   /// true if SEP-6 withdrawal for this asset is supported
   bool enabled;
@@ -1437,9 +2098,22 @@ class WithdrawAsset {
   /// collect the information from the user.
   Map<String, Map<String, AnchorField>?>? types;
 
+  /// Creates a withdrawal asset configuration for SEP-6 transfer operations.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether SEP-6 withdrawals are supported for this asset
+  /// - [authenticationRequired] Whether client must authenticate before withdrawals
+  /// - [feeFixed] Fixed flat fee for withdrawals in units of the Stellar asset
+  /// - [feePercent] Percentage fee for withdrawals in percentage points
+  /// - [minAmount] Minimum withdrawal amount accepted by the anchor
+  /// - [maxAmount] Maximum withdrawal amount accepted by the anchor
+  /// - [types] Map of supported withdrawal types with their required fields
+  ///
+  /// Specifies the capabilities, constraints, and supported withdrawal types for this asset.
   WithdrawAsset(this.enabled, this.authenticationRequired, this.feeFixed,
       this.feePercent, this.minAmount, this.maxAmount, this.types);
 
+  /// Creates a WithdrawAsset from JSON returned by the anchor's /info endpoint.
   factory WithdrawAsset.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? typesDynamic =
         json['types'] == null ? null : json['types'];
@@ -1482,6 +2156,20 @@ class WithdrawAsset {
   }
 }
 
+/// Configuration for a withdrawal-exchange asset supported by the anchor.
+///
+/// This class represents assets that can be withdrawn with simultaneous conversion
+/// from another asset on the Stellar network. Unlike standard [WithdrawAsset], this
+/// is used when the anchor supports withdrawal operations that include asset exchange
+/// as part of the transaction flow.
+///
+/// Used in SEP-38 quote-assisted withdrawal operations where users send one asset
+/// (e.g., USDC) on Stellar and receive a different asset (e.g., USD) off-chain.
+///
+/// See also:
+/// - [InfoResponse.withdrawExchangeAssets] which contains a map of these assets
+/// - [WithdrawAsset] for standard withdrawal configuration without exchange
+/// - [DepositExchangeAsset] for deposit-exchange configuration
 class WithdrawExchangeAsset {
   /// true if SEP-6 withdrawal for this asset is supported
   bool enabled;
@@ -1503,8 +2191,17 @@ class WithdrawExchangeAsset {
   /// collect the information from the user.
   Map<String, Map<String, AnchorField>?>? types;
 
+  /// Creates a withdrawal-exchange asset configuration for SEP-6 and SEP-38 operations.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether SEP-6 withdrawal-exchange is supported for this asset
+  /// - [authenticationRequired] Whether client must authenticate before withdrawal-exchange
+  /// - [types] Map of supported withdrawal types with their required fields
+  ///
+  /// Specifies capabilities for withdrawals that include asset conversion through quotes.
   WithdrawExchangeAsset(this.enabled, this.authenticationRequired, this.types);
 
+  /// Creates a WithdrawExchangeAsset from JSON returned by the anchor's /info endpoint.
   factory WithdrawExchangeAsset.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? typesDynamic =
         json['types'] == null ? null : json['types'];
@@ -1541,6 +2238,18 @@ class WithdrawExchangeAsset {
   }
 }
 
+/// Configuration for the anchor's fee endpoint availability.
+///
+/// Indicates whether the anchor provides a dedicated /fee endpoint for querying
+/// transaction fees dynamically. If disabled, fee information must be obtained
+/// from the fixed and percentage values in [DepositAsset] or [WithdrawAsset],
+/// or fees may vary and cannot be determined in advance.
+///
+/// Returned as part of [InfoResponse.feeInfo] from the /info endpoint.
+///
+/// See also:
+/// - [TransferServerService.fee] for querying dynamic fees when enabled
+/// - [InfoResponse] which contains this fee endpoint configuration
 class AnchorFeeInfo {
   /// true if the endpoint is available.
   bool? enabled;
@@ -1556,12 +2265,31 @@ class AnchorFeeInfo {
   /// fixed and percentage values for each Stellar asset.
   String? description;
 
+  /// Creates fee endpoint configuration for SEP-6 transfer operations.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether the /fee endpoint is available
+  /// - [authenticationRequired] Whether client must authenticate before accessing the endpoint
+  /// - [description] Explanation of how fees are calculated for display to users
   AnchorFeeInfo(this.enabled, this.authenticationRequired, this.description);
 
+  /// Creates an AnchorFeeInfo from JSON returned by the anchor's /info endpoint.
   factory AnchorFeeInfo.fromJson(Map<String, dynamic> json) => AnchorFeeInfo(
       json['enabled'], json['authentication_required'], json['description']);
 }
 
+/// Configuration for the anchor's single transaction query endpoint.
+///
+/// Indicates whether the anchor provides the /transaction endpoint for querying
+/// details about a specific transaction by ID. This endpoint is used to poll
+/// transaction status and retrieve updated information as the transaction progresses.
+///
+/// Returned as part of [InfoResponse.transactionInfo] from the /info endpoint.
+///
+/// See also:
+/// - [TransferServerService.transaction] for querying a specific transaction
+/// - [AnchorTransactionResponse] which is returned by the transaction endpoint
+/// - [AnchorTransactionsInfo] for the multi-transaction query endpoint configuration
 class AnchorTransactionInfo {
   /// true if the endpoint is available.
   bool? enabled;
@@ -1569,12 +2297,32 @@ class AnchorTransactionInfo {
   /// true if client must be authenticated before accessing the endpoint.
   bool? authenticationRequired;
 
+  /// Creates a configuration for the anchor's single transaction query endpoint.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether the /transaction endpoint is available
+  /// - [authenticationRequired] Whether client must authenticate before accessing this endpoint
+  ///
+  /// Indicates availability and authentication requirements for the /transaction endpoint.
   AnchorTransactionInfo(this.enabled, this.authenticationRequired);
 
+  /// Creates an AnchorTransactionInfo from JSON returned by the anchor's /info endpoint.
   factory AnchorTransactionInfo.fromJson(Map<String, dynamic> json) =>
       AnchorTransactionInfo(json['enabled'], json['authentication_required']);
 }
 
+/// Configuration for the anchor's transaction history endpoint.
+///
+/// Indicates whether the anchor provides the /transactions endpoint for querying
+/// a list of transactions with filtering and pagination. This endpoint allows
+/// retrieving transaction history for an authenticated user account.
+///
+/// Returned as part of [InfoResponse.transactionsInfo] from the /info endpoint.
+///
+/// See also:
+/// - [TransferServerService.transactions] for querying transaction history
+/// - [AnchorTransactionsResponse] which is returned by the transactions endpoint
+/// - [AnchorTransactionInfo] for the single transaction query endpoint configuration
 class AnchorTransactionsInfo {
   /// true if the endpoint is available.
   bool? enabled;
@@ -1582,8 +2330,16 @@ class AnchorTransactionsInfo {
   /// true if client must be authenticated before accessing the endpoint.
   bool? authenticationRequired;
 
+  /// Creates a configuration for the anchor's transaction history endpoint.
+  ///
+  /// Parameters:
+  /// - [enabled] Whether the /transactions endpoint is available
+  /// - [authenticationRequired] Whether client must authenticate before accessing this endpoint
+  ///
+  /// Indicates availability and authentication requirements for the /transactions endpoint.
   AnchorTransactionsInfo(this.enabled, this.authenticationRequired);
 
+  /// Creates an AnchorTransactionsInfo from JSON returned by the anchor's /info endpoint.
   factory AnchorTransactionsInfo.fromJson(Map<String, dynamic> json) =>
       AnchorTransactionsInfo(json['enabled'], json['authentication_required']);
 }
@@ -1599,8 +2355,14 @@ class AnchorFeatureFlags {
   /// trustline to the requested asset. Defaults to false.
   bool claimableBalances;
 
+  /// Creates feature flags indicating anchor capabilities for SEP-6 operations.
+  ///
+  /// Parameters:
+  /// - [accountCreation] Whether anchor supports creating accounts for deposit users (defaults to true)
+  /// - [claimableBalances] Whether anchor supports sending deposits as claimable balances (defaults to false)
   AnchorFeatureFlags(this.accountCreation, this.claimableBalances);
 
+  /// Creates an AnchorFeatureFlags from JSON returned by the anchor's /info endpoint.
   factory AnchorFeatureFlags.fromJson(Map<String, dynamic> json) {
     bool? accCreation = json['account_creation'];
     bool? claimableB = json['claimable_balances'];
@@ -1609,6 +2371,42 @@ class AnchorFeatureFlags {
   }
 }
 
+/// Response containing anchor capabilities and supported operations.
+///
+/// This response provides comprehensive information about what deposit and
+/// withdrawal operations an anchor supports, including supported assets, fee
+/// structures, transaction endpoints, and feature flags. It's the primary
+/// discovery mechanism for clients to understand an anchor's capabilities.
+///
+/// The response includes separate maps for:
+/// - Standard deposits (depositAssets)
+/// - Deposit with conversion (depositExchangeAssets)
+/// - Standard withdrawals (withdrawAssets)
+/// - Withdrawal with conversion (withdrawExchangeAssets)
+///
+/// Each asset entry contains details about supported methods, fees, limits,
+/// and required fields for that specific operation.
+///
+/// Example:
+/// ```dart
+/// final info = await service.info(jwt: authToken);
+///
+/// // Check if USD deposits are supported
+/// if (info.depositAssets?.containsKey('USD') ?? false) {
+///   final usdDeposit = info.depositAssets!['USD']!;
+///   print('Min amount: ${usdDeposit.minAmount}');
+///   print('Max amount: ${usdDeposit.maxAmount}');
+///   print('Enabled: ${usdDeposit.enabled}');
+/// }
+///
+/// // Check feature flags
+/// print('Account creation: ${info.featureFlags?.accountCreation}');
+/// print('Claimable balances: ${info.featureFlags?.claimableBalances}');
+/// ```
+///
+/// See also:
+/// - [TransferServerService.info] method that returns this response
+/// - [DepositAsset], [WithdrawAsset] for asset-specific details
 class InfoResponse extends Response {
   Map<String, DepositAsset>? depositAssets;
   Map<String, DepositExchangeAsset>? depositExchangeAssets;
@@ -1619,6 +2417,17 @@ class InfoResponse extends Response {
   AnchorTransactionInfo? transactionInfo;
   AnchorFeatureFlags? featureFlags;
 
+  /// Creates an anchor capabilities response for SEP-6 transfer operations.
+  ///
+  /// Parameters:
+  /// - [depositAssets] Map of assets supporting standard deposits with their configurations
+  /// - [depositExchangeAssets] Map of assets supporting deposits with conversion
+  /// - [withdrawAssets] Map of assets supporting standard withdrawals with their configurations
+  /// - [withdrawExchangeAssets] Map of assets supporting withdrawals with conversion
+  /// - [feeInfo] Configuration for the /fee endpoint
+  /// - [transactionsInfo] Configuration for the /transactions endpoint
+  /// - [transactionInfo] Configuration for the /transaction endpoint
+  /// - [featureFlags] Flags indicating supported anchor features
   InfoResponse(
       this.depositAssets,
       this.depositExchangeAssets,
@@ -1629,6 +2438,7 @@ class InfoResponse extends Response {
       this.transactionInfo,
       this.featureFlags);
 
+  /// Creates an InfoResponse from JSON returned by the anchor's /info endpoint.
   factory InfoResponse.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? depositDynamic =
         json['deposit'] == null ? null : json['deposit'];
@@ -1690,35 +2500,70 @@ class InfoResponse extends Response {
 
 // Requests the info data.
 class _InfoRequestBuilder extends RequestBuilder {
-  _InfoRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _InfoRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the info request.
   _InfoRequestBuilder forQueryParameters(Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes info request with optional JWT authentication.
   static Future<InfoResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
     TypeToken<InfoResponse> type = TypeToken<InfoResponse>();
     ResponseHandler<InfoResponse> responseHandler =
         ResponseHandler<InfoResponse>(type);
 
-    final Map<String, String> infoHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      infoHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> infoHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.get(uri, headers: infoHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the info request using configured parameters and authentication.
   Future<InfoResponse> execute(String? jwt) {
     return _InfoRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Request parameters for querying transaction fees.
+///
+/// This class encapsulates the parameters needed to query the fee that an anchor
+/// would charge for a specific deposit or withdrawal operation. Fees can vary
+/// based on the operation type, asset, amount, and specific transaction method
+/// (e.g., SEPA vs SWIFT for bank transfers).
+///
+/// The fee endpoint helps wallets display accurate fee information to users before
+/// they initiate a transaction, allowing users to make informed decisions.
+///
+/// Example:
+/// ```dart
+/// final feeRequest = FeeRequest(
+///   operation: 'withdraw',
+///   assetCode: 'USD',
+///   amount: 500.00,
+///   type: 'bank_account',
+///   jwt: authToken,
+/// );
+///
+/// final feeResponse = await service.fee(feeRequest);
+/// print('Transaction fee: ${feeResponse.fee} USD');
+/// ```
+///
+/// See also:
+/// - [FeeResponse] for the response structure
+/// - [TransferServerService.fee] method that uses this request
 class FeeRequest {
   /// Kind of operation (deposit or withdraw).
   String operation;
@@ -1736,6 +2581,14 @@ class FeeRequest {
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a FeeRequest with operation type, asset code, amount, optional type, and JWT.
+  ///
+  /// Parameters:
+  /// - [operation] The operation type to query fees for (deposit or withdraw)
+  /// - [assetCode] The Stellar asset code for the fee query
+  /// - [amount] The amount that will be deposited or withdrawn
+  /// - [type] Optional deposit or withdrawal type (SEPA, bank_account, cash, etc.)
+  /// - [jwt] JWT token from SEP-10 authentication flow
   FeeRequest(
       {required this.operation,
       required this.assetCode,
@@ -1750,43 +2603,87 @@ class FeeResponse extends Response {
   /// to deposit/withdraw the specified amount of asset_code.
   double fee;
 
+  /// Creates a fee response for SEP-6 deposit or withdrawal operations.
+  ///
+  /// Parameters:
+  /// - [fee] The total fee in units of the asset that would be charged for the operation
   FeeResponse(this.fee);
 
+  /// Creates a FeeResponse from JSON returned by the anchor's /fee endpoint.
   factory FeeResponse.fromJson(Map<String, dynamic> json) =>
       FeeResponse(convertDouble(json['fee'])!);
 }
 
 // Requests the fee data.
 class _FeeRequestBuilder extends RequestBuilder {
-  _FeeRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _FeeRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the fee request.
   _FeeRequestBuilder forQueryParameters(Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes fee request with optional JWT authentication.
   static Future<FeeResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
     TypeToken<FeeResponse> type = TypeToken<FeeResponse>();
     ResponseHandler<FeeResponse> responseHandler =
         ResponseHandler<FeeResponse>(type);
 
-    final Map<String, String> feeHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      feeHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> feeHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.get(uri, headers: feeHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the fee request using configured parameters and authentication.
   Future<FeeResponse> execute(String? jwt) {
     return _FeeRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Request parameters for querying a list of transactions.
+///
+/// This class encapsulates parameters for retrieving a filtered and paginated
+/// list of deposit and withdrawal transactions associated with a specific account
+/// and asset. It supports filtering by date, transaction type, and includes
+/// pagination options for handling large result sets.
+///
+/// The transactions endpoint helps wallets display transaction history and
+/// monitor the status of ongoing deposits and withdrawals.
+///
+/// Example:
+/// ```dart
+/// final request = AnchorTransactionsRequest(
+///   assetCode: 'USD',
+///   account: 'GXXXXXXX...',
+///   noOlderThan: DateTime.now().subtract(Duration(days: 30)),
+///   limit: 10,
+///   kind: 'deposit',
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.transactions(request);
+/// for (var tx in response.transactions) {
+///   print('${tx.kind}: ${tx.status} - ${tx.amountIn}');
+/// }
+/// ```
+///
+/// See also:
+/// - [AnchorTransactionsResponse] for the response structure
+/// - [AnchorTransactionRequest] for querying a single transaction
+/// - [TransferServerService.transactions] method that uses this request
 class AnchorTransactionsRequest {
   /// The code of the asset of interest. E.g. BTC, ETH, USD, INR, etc.
   String assetCode;
@@ -1821,6 +2718,19 @@ class AnchorTransactionsRequest {
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a request for querying transaction history from the anchor.
+  ///
+  /// Parameters:
+  /// - [assetCode] The asset code for which to retrieve transactions
+  /// - [account] The Stellar account ID involved in the transactions
+  /// - [noOlderThan] Only return transactions on or after this date
+  /// - [limit] Maximum number of transactions to return
+  /// - [kind] Filter by transaction kind (deposit, deposit-exchange, withdrawal, withdrawal-exchange)
+  /// - [pagingId] Return transactions starting prior to this ID for pagination
+  /// - [lang] Language code for error messages (defaults to 'en')
+  /// - [jwt] JWT token from SEP-10 authentication
+  ///
+  /// Specify required asset code and account, with optional filtering and pagination parameters.
   AnchorTransactionsRequest(
       {required this.assetCode,
       required this.account,
@@ -1832,6 +2742,18 @@ class AnchorTransactionsRequest {
       this.jwt});
 }
 
+/// Detailed breakdown of fees applied to a transaction.
+///
+/// Provides comprehensive fee information including the total fee amount, the asset
+/// in which the fee is charged, and optionally a detailed breakdown of individual
+/// fee components that make up the total.
+///
+/// Used within [AnchorTransaction] to show users exactly what fees were applied
+/// to their deposit or withdrawal transaction.
+///
+/// See also:
+/// - [FeeDetailsDetails] for individual fee component breakdown
+/// - [AnchorTransaction.feeDetails] which contains this fee information
 class FeeDetails {
   /// The total amount of fee applied.
   String total;
@@ -1845,16 +2767,34 @@ class FeeDetails {
   /// components for the end-user.
   List<FeeDetailsDetails>? details;
 
+  /// Creates fee details with total amount and breakdown for SEP-6 transactions.
+  ///
+  /// Parameters:
+  /// - [total] The total amount of fee applied
+  /// - [asset] The asset in which the fee is applied (Asset Identification Format)
+  /// - [details] Optional breakdown of individual fee components used to calculate the total
   FeeDetails(this.total, this.asset, {this.details});
 
+  /// Creates a FeeDetails from JSON returned by the anchor in transaction responses.
   factory FeeDetails.fromJson(Map<String, dynamic> json) =>
-      FeeDetails(json['name'], json['amount'],
+      FeeDetails(json['total'], json['asset'],
           details: json['details'] == null
               ? null
               : List<FeeDetailsDetails>.from(
                   json['details'].map((e) => FeeDetailsDetails.fromJson(e))));
 }
 
+/// Individual fee component within a transaction's fee breakdown.
+///
+/// Represents a single named fee that contributes to the total transaction fee.
+/// Multiple fee components can be combined to show users a transparent breakdown
+/// of all fees applied (e.g., network fees, processing fees, currency conversion fees).
+///
+/// The sum of all [amount] values in the fee components should equal the
+/// [FeeDetails.total] amount.
+///
+/// See also:
+/// - [FeeDetails.details] which contains a list of these fee components
 class FeeDetailsDetails {
   /// The name of the fee, for example ACH fee, Brazilian conciliation fee,
   /// Service fee, etc.
@@ -1867,8 +2807,15 @@ class FeeDetailsDetails {
   /// (optional) A text describing the fee.
   String? description;
 
+  /// Creates an individual fee component for transaction fee breakdown.
+  ///
+  /// Parameters:
+  /// - [name] The name of the fee (e.g., "ACH fee", "Service fee", "Network fee")
+  /// - [amount] The amount of this fee component in the transaction's fee asset
+  /// - [description] Optional text describing what this fee covers
   FeeDetailsDetails(this.name, this.amount, {this.description});
 
+  /// Creates a FeeDetailsDetails from JSON returned by the anchor in transaction fee breakdown.
   factory FeeDetailsDetails.fromJson(Map<String, dynamic> json) =>
       FeeDetailsDetails(json['name'], json['amount'],
           description:
@@ -1888,8 +2835,17 @@ class TransactionRefunds {
   /// A list of objects containing information on the individual payments made back to the user as refunds.
   List<TransactionRefundPayment> payments;
 
+  /// Creates a refund summary for a transaction.
+  ///
+  /// Parameters:
+  /// - [amountRefunded] The total amount refunded to the user
+  /// - [amountFee] The total fees charged for processing all refund payments
+  /// - [payments] List of individual refund payment records
+  ///
+  /// Contains the total refunded amount, fees, and a list of individual refund payments.
   TransactionRefunds(this.amountRefunded, this.amountFee, this.payments);
 
+  /// Creates a TransactionRefunds from JSON returned by the anchor in transaction responses.
   factory TransactionRefunds.fromJson(Map<String, dynamic> json) =>
       TransactionRefunds(
           json['amount_refunded'],
@@ -1916,8 +2872,18 @@ class TransactionRefundPayment {
   /// The amount charged as a fee for processing the refund, in units of amount_in_asset.
   String fee;
 
+  /// Creates a refund payment record for a transaction.
+  ///
+  /// Parameters:
+  /// - [id] The payment identifier for this refund (Stellar hash or off-chain reference)
+  /// - [idType] The type of ID (stellar or external)
+  /// - [amount] The amount sent back to the user in this payment
+  /// - [fee] The fee charged for processing this refund payment
+  ///
+  /// Represents a single refund payment made back to the user, identified by payment ID.
   TransactionRefundPayment(this.id, this.idType, this.amount, this.fee);
 
+  /// Creates a TransactionRefundPayment from JSON returned by the anchor in refund details.
   factory TransactionRefundPayment.fromJson(Map<String, dynamic> json) =>
       TransactionRefundPayment(
           json['id'], json['id_type'], json['amount'], json['fee']);
@@ -2025,6 +2991,17 @@ class AnchorTransaction {
   /// (optional) Completion date and time of transaction - UTC ISO 8601 string.
   String? completedAt;
 
+  /// (optional) The date and time by when the user action is required.
+  /// In certain statuses, such as pending_user_transfer_start or incomplete,
+  /// anchor waits for the user action and user_action_required_by field should
+  /// be used to show the time anchors gives for the user to make an action
+  /// before transaction will automatically be moved into a different status
+  /// (such as expired or to be refunded). user_action_required_by should
+  /// only be specified for statuses where user action is required,
+  /// and omitted for all other. Anchor should specify the action waited on
+  /// using message or more_info_url.
+  String? userActionRequiredBy;
+
   /// (optional) transaction_id on Stellar network of the transfer that either
   /// completed the deposit or started the withdrawal.
   String? stellarTransactionId;
@@ -2069,6 +3046,13 @@ class AnchorTransaction {
   /// requested. Only relevant for deposit transactions.
   String? claimableBalanceId;
 
+  /// Creates an AnchorTransaction with deposit or withdrawal transaction details.
+  ///
+  /// Parameters:
+  /// - [id] Unique anchor-generated transaction identifier
+  /// - [kind] Transaction type (deposit, deposit-exchange, withdrawal, withdrawal-exchange)
+  /// - [status] Current processing status of the transaction
+  /// - [statusEta] Estimated seconds until status change
   AnchorTransaction(
       {required this.id,
       required this.kind,
@@ -2095,6 +3079,7 @@ class AnchorTransaction {
       this.startedAt,
       this.updatedAt,
       this.completedAt,
+      this.userActionRequiredBy,
       this.stellarTransactionId,
       this.externalTransactionId,
       this.message,
@@ -2105,6 +3090,7 @@ class AnchorTransaction {
       this.instructions,
       this.claimableBalanceId});
 
+  /// Creates an AnchorTransaction from JSON returned by the anchor's /transaction or /transactions endpoint.
   factory AnchorTransaction.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? instructionsJson =
         json['instructions'] == null ? null : json['instructions'];
@@ -2164,6 +3150,7 @@ class AnchorTransaction {
         startedAt: json['started_at'],
         updatedAt: json['updated_at'],
         completedAt: json['completed_at'],
+        userActionRequiredBy: json['user_action_required_by'],
         stellarTransactionId: json['stellar_transaction_id'],
         externalTransactionId: json['external_transaction_id'],
         message: json['message'],
@@ -2178,11 +3165,25 @@ class AnchorTransaction {
   }
 }
 
+/// Response from the GET /transactions endpoint containing transaction history.
+///
+/// Returns a list of transactions matching the query criteria (asset, account, etc.)
+/// with pagination support. Used to retrieve transaction history for an authenticated
+/// user, allowing them to track all their deposit and withdrawal operations with the anchor.
+///
+/// Returned by [TransferServerService.transactions] when querying transaction history.
+///
+/// See also:
+/// - [AnchorTransaction] for individual transaction details
+/// - [AnchorTransactionResponse] for single transaction queries
+/// - [AnchorTransactionsInfo] for endpoint availability configuration
 class AnchorTransactionsResponse extends Response {
   List<AnchorTransaction> transactions;
 
+  /// Creates an AnchorTransactionsResponse with a list of anchor transactions.
   AnchorTransactionsResponse(this.transactions);
 
+  /// Constructs an AnchorTransactionsResponse from JSON returned by transactions endpoint.
   factory AnchorTransactionsResponse.fromJson(Map<String, dynamic> json) =>
       AnchorTransactionsResponse((json['transactions'] as List)
           .map((e) => AnchorTransaction.fromJson(e))
@@ -2191,37 +3192,73 @@ class AnchorTransactionsResponse extends Response {
 
 // Requests the transaction history data.
 class _AnchorTransactionsRequestBuilder extends RequestBuilder {
-  _AnchorTransactionsRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _AnchorTransactionsRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the transactions request.
   _AnchorTransactionsRequestBuilder forQueryParameters(
       Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes transactions request with optional JWT authentication.
   static Future<AnchorTransactionsResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
     TypeToken<AnchorTransactionsResponse> type =
         TypeToken<AnchorTransactionsResponse>();
     ResponseHandler<AnchorTransactionsResponse> responseHandler =
         ResponseHandler<AnchorTransactionsResponse>(type);
 
-    final Map<String, String> atHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      atHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> atHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.get(uri, headers: atHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the transactions request using configured parameters and authentication.
   Future<AnchorTransactionsResponse> execute(String? jwt) {
     return _AnchorTransactionsRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Request parameters for querying a specific transaction.
+///
+/// This class encapsulates parameters for retrieving detailed information about
+/// a single transaction. The transaction can be identified using one of three
+/// possible identifiers: the anchor's transaction ID, the Stellar transaction ID,
+/// or an external transaction ID.
+///
+/// At least one identifier must be provided. If multiple identifiers are provided,
+/// the anchor will use them to locate the transaction, typically prioritizing in
+/// the order: id, stellar_transaction_id, external_transaction_id.
+///
+/// Example:
+/// ```dart
+/// final request = AnchorTransactionRequest(
+///   id: 'anchor-tx-123',
+///   lang: 'en',
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.transaction(request);
+/// print('Status: ${response.transaction.status}');
+/// print('Amount: ${response.transaction.amountIn}');
+/// ```
+///
+/// See also:
+/// - [AnchorTransactionResponse] for the response structure
+/// - [AnchorTransactionsRequest] for querying multiple transactions
+/// - [TransferServerService.transaction] method that uses this request
 class AnchorTransactionRequest {
   /// (optional) The id of the transaction.
   String? id;
@@ -2241,6 +3278,14 @@ class AnchorTransactionRequest {
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a request to fetch specific transaction details from an anchor.
+  ///
+  /// Parameters:
+  /// - [id] The anchor's transaction ID
+  /// - [stellarTransactionId] The Stellar network transaction ID
+  /// - [externalTransactionId] The external network transaction ID
+  /// - [lang] Language code for error messages (defaults to 'en')
+  /// - [jwt] JWT token from SEP-10 authentication
   AnchorTransactionRequest(
       {this.id,
       this.stellarTransactionId,
@@ -2249,11 +3294,26 @@ class AnchorTransactionRequest {
       this.jwt});
 }
 
+/// Response from the GET /transaction endpoint for a specific transaction.
+///
+/// Returns detailed information about a single transaction identified by its ID,
+/// stellar transaction ID, or external transaction ID. Used for polling transaction
+/// status and retrieving updated details as the transaction progresses through
+/// various states (pending, completed, error, etc.).
+///
+/// Returned by [TransferServerService.transaction] when querying a specific transaction.
+///
+/// See also:
+/// - [AnchorTransaction] for the transaction details structure
+/// - [AnchorTransactionsResponse] for querying multiple transactions
+/// - [AnchorTransactionInfo] for endpoint availability configuration
 class AnchorTransactionResponse extends Response {
   AnchorTransaction transaction;
 
+  /// Creates an AnchorTransactionResponse with a single anchor transaction.
   AnchorTransactionResponse(this.transaction);
 
+  /// Constructs an AnchorTransactionResponse from JSON returned by transaction endpoint.
   factory AnchorTransactionResponse.fromJson(Map<String, dynamic> json) =>
       AnchorTransactionResponse(
           AnchorTransaction.fromJson(json['transaction']));
@@ -2261,37 +3321,76 @@ class AnchorTransactionResponse extends Response {
 
 // Requests the transaction data for a specific transaction.
 class _AnchorTransactionRequestBuilder extends RequestBuilder {
-  _AnchorTransactionRequestBuilder(http.Client httpClient, Uri serverURI)
+  Map<String, String>? httpRequestHeaders;
+
+  _AnchorTransactionRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets query parameters for the transaction request.
   _AnchorTransactionRequestBuilder forQueryParameters(
       Map<String, String> queryParams) {
     queryParameters.addAll(queryParams);
     return this;
   }
 
+  /// Executes transaction request with optional JWT authentication.
   static Future<AnchorTransactionResponse> requestExecute(
-      http.Client httpClient, Uri uri, String? jwt) async {
+      http.Client httpClient, Uri uri, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async{
     TypeToken<AnchorTransactionResponse> type =
         TypeToken<AnchorTransactionResponse>();
     ResponseHandler<AnchorTransactionResponse> responseHandler =
         ResponseHandler<AnchorTransactionResponse>(type);
 
-    final Map<String, String> atHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      atHeaders["Authorization"] = "Bearer $jwt";
-    }
+    final Map<String, String> atHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.get(uri, headers: atHeaders).then((response) {
       return responseHandler.handleResponse(response);
     });
   }
 
+  /// Executes the transaction request using configured parameters and authentication.
   Future<AnchorTransactionResponse> execute(String? jwt) {
     return _AnchorTransactionRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), jwt);
+        this.httpClient, this.buildUri(), jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }
 
+/// Request parameters for updating transaction information.
+///
+/// This class encapsulates parameters for updating a transaction with additional
+/// fields that the anchor has requested. This is typically used when an anchor
+/// needs supplementary information after a transaction has been initiated, such
+/// as updated destination details or additional KYC data.
+///
+/// The fields map should contain the specific field names and values that the
+/// anchor has indicated are needed. The anchor will specify which fields can be
+/// updated based on the transaction's current state.
+///
+/// Example:
+/// ```dart
+/// final request = PatchTransactionRequest(
+///   'transaction-id-123',
+///   fields: {
+///     'dest': 'GB123...',
+///     'dest_extra': 'updated-memo',
+///   },
+///   jwt: authToken,
+/// );
+///
+/// final response = await service.patchTransaction(request);
+/// if (response.statusCode == 200) {
+///   print('Transaction updated successfully');
+/// }
+/// ```
+///
+/// See also:
+/// - [TransferServerService.patchTransaction] method that uses this request
+/// - SEP-6 specification section on pending transaction info updates
 class PatchTransactionRequest {
   /// Id of the transaction
   String id;
@@ -2303,33 +3402,46 @@ class PatchTransactionRequest {
   /// jwt previously received from the anchor via the SEP-10 authentication flow
   String? jwt;
 
+  /// Creates a request to update pending transaction information at the anchor.
+  ///
+  /// Parameters:
+  /// - [id] The transaction ID to update
+  /// - [fields] Map of field names to values being updated
+  /// - [jwt] JWT token from SEP-10 authentication
   PatchTransactionRequest(this.id, {this.fields, this.jwt});
 }
 
 // Pending Transaction Info Update.
 class _PatchTransactionRequestBuilder extends RequestBuilder {
+  Map<String, String>? httpRequestHeaders;
   late Map<String, dynamic> _fields;
 
-  _PatchTransactionRequestBuilder(http.Client httpClient, Uri serverURI)
+  _PatchTransactionRequestBuilder(http.Client httpClient, Uri serverURI,
+      {this.httpRequestHeaders})
       : super(httpClient, serverURI, null);
 
+  /// Sets fields to update for the transaction patch request.
   _PatchTransactionRequestBuilder forFields(Map<String, dynamic> fields) {
     _fields = fields;
     return this;
   }
 
-  static Future<http.Response> requestExecute(http.Client httpClient, Uri uri,
-      Map<String, dynamic> fields, String? jwt) async {
-    final Map<String, String> atHeaders = RequestBuilder.headers;
-    if (jwt != null) {
-      atHeaders["Authorization"] = "Bearer $jwt";
-    }
+  /// Executes patch transaction request with optional JWT authentication.
+  static Future<http.Response> requestExecute(
+      http.Client httpClient, Uri uri, Map<String, dynamic> fields, String? jwt,
+      {Map<String, String>? httpRequestHeaders}) async {
+    final Map<String, String> atHeaders = {
+      ...(httpRequestHeaders ?? {}),
+      if (jwt != null) "Authorization": "Bearer $jwt",
+    };
     return await httpClient.patch(uri,
         body: {"transaction": json.encode(fields)}, headers: atHeaders);
   }
 
+  /// Executes the patch transaction request using configured fields and authentication.
   Future<http.Response> execute(String? jwt) {
     return _PatchTransactionRequestBuilder.requestExecute(
-        this.httpClient, this.buildUri(), _fields, jwt);
+        this.httpClient, this.buildUri(), _fields, jwt,
+        httpRequestHeaders: this.httpRequestHeaders);
   }
 }

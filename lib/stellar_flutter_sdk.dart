@@ -2,7 +2,7 @@
 // Use of this source code is governed by a license that can be
 // found in the LICENSE file.
 
-/// This library provides APIs to build and sign transactions, connect and query [Stellar Horizon](https://github.com/stellar/go/tree/master/services/horizon)
+/// This library provides APIs to build and sign transactions, connect and query [Stellar Horizon](https://developers.stellar.org/docs/data/horizon) & [Stellar RPC](https://developers.stellar.org/docs/data/apis/rpc)
 library stellar_flutter_sdk;
 
 // Request builders
@@ -15,6 +15,7 @@ export 'src/requests/effects_request_builder.dart';
 export 'src/requests/ledgers_request_builder.dart';
 export 'src/requests/offers_request_builder.dart';
 export 'src/requests/fee_stats_request_builder.dart';
+export 'src/requests/health_request_builder.dart';
 export 'src/requests/order_book_request_builder.dart';
 export 'src/requests/path_request_builder.dart';
 export 'src/requests/trade_aggregations_request_builder.dart';
@@ -57,10 +58,12 @@ export 'src/responses/effects/effect_responses.dart';
 export 'src/responses/operations/operation_responses.dart';
 export 'src/responses/transaction_response.dart';
 export 'src/responses/account_response.dart';
+export 'src/responses/account_data_response.dart';
 export 'src/responses/asset_response.dart';
 export 'src/responses/ledger_response.dart';
 export 'src/responses/offer_response.dart';
 export 'src/responses/fee_stats_response.dart';
+export 'src/responses/health_response.dart';
 export 'src/responses/order_book_response.dart';
 export 'src/responses/path_response.dart';
 export 'src/responses/root_response.dart';
@@ -100,6 +103,7 @@ export 'src/responses/effects/misc_effects_responses.dart';
 export 'src/responses/effects/claimable_balances_effects.dart';
 export 'src/responses/effects/sponsorship_effects_responses.dart';
 export 'src/responses/effects/liquidity_pools_effects_responses.dart';
+export 'src/responses/effects/soroban_effects_responses.dart';
 
 // Stellar
 export 'src/account.dart';
@@ -111,6 +115,10 @@ export 'src/asset_type_credit_alphanum.dart';
 export 'src/asset_type_credit_alphanum4.dart';
 export 'src/asset_type_credit_alphanum12.dart';
 export 'src/asset_type_pool_share.dart';
+export 'src/constants/bit_constants.dart';
+export 'src/constants/mnemonic_constants.dart';
+export 'src/constants/network_constants.dart';
+export 'src/constants/stellar_protocol_constants.dart';
 export 'src/key_pair.dart';
 export 'src/memo.dart';
 export 'src/network.dart';
@@ -180,6 +188,13 @@ export 'src/sep/0030/recovery.dart';
 /// SEP 0038 - Quotes
 export 'src/sep/0038/quote.dart';
 
+/// SEP 0008 - Regulated assets
+export 'src/sep/0008/regulated_assets.dart';
+
 /// Soroban
+export 'src/soroban/soroban_client.dart';
 export 'src/soroban/soroban_server.dart';
 export 'src/soroban/soroban_auth.dart';
+export 'src/soroban/soroban_contract_parser.dart';
+export 'src/soroban/soroban_passkey.dart';
+export 'src/soroban/contract_spec.dart';

@@ -4,18 +4,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 void main() {
-  SorobanServer sorobanServer =
-      SorobanServer("https://soroban-testnet.stellar.org");
+  String testOn = 'testnet'; // 'futurenet'
 
-  StellarSDK sdk = StellarSDK.TESTNET;
+  SorobanServer sorobanServer = testOn == 'testnet'
+      ? SorobanServer("https://soroban-testnet.stellar.org")
+      : SorobanServer("https://rpc-futurenet.stellar.org");
+
+  StellarSDK sdk =
+      testOn == 'testnet' ? StellarSDK.TESTNET : StellarSDK.FUTURENET;
+
+  Network network = testOn == 'testnet' ? Network.TESTNET : Network.FUTURENET;
 
   KeyPair submitterKeypair = KeyPair.random();
   String submitterId = submitterKeypair.accountId;
   KeyPair invokerKeypair = KeyPair.random();
   String invokerId = invokerKeypair.accountId;
 
-  String authContractPath =
-      "/Users/chris/Soneso/github/stellar_flutter_sdk/test/wasm/soroban_auth_contract.wasm";
+  String authContractPath = "test/wasm/soroban_auth_contract.wasm";
   String? authContractWasmId;
   String? authContractId;
 
@@ -25,13 +30,21 @@ void main() {
     try {
       await sdk.accounts.account(submitterId);
     } catch (e) {
-      await FriendBot.fundTestAccount(submitterId);
+      if (testOn == 'testnet') {
+        await FriendBot.fundTestAccount(submitterId);
+      } else if (testOn == 'futurenet') {
+        await FuturenetFriendBot.fundTestAccount(submitterId);
+      }
     }
 
     try {
       await sdk.accounts.account(invokerId);
     } catch (e) {
-      await FriendBot.fundTestAccount(invokerId);
+      if (testOn == 'testnet') {
+        await FriendBot.fundTestAccount(invokerId);
+      } else if (testOn == 'futurenet') {
+        await FuturenetFriendBot.fundTestAccount(invokerId);
+      }
     }
   });
 
@@ -57,7 +70,9 @@ void main() {
   Future restoreContractFootprint(String contractCodePath) async {
     await Future.delayed(Duration(seconds: 5));
     // load account
-    AccountResponse accountA = await sdk.accounts.account(submitterId);
+    Account? account = await sorobanServer.getAccount(submitterId);
+    assert(account != null);
+    Account accountA = account!;
 
     // load contract wasm file
     Uint8List contractCode = await Util.readFile(contractCodePath);
@@ -84,7 +99,10 @@ void main() {
     transactionData.resources.footprint.readOnly =
         List<XdrLedgerKey>.empty(growable: false);
 
-    accountA = await sdk.accounts.account(submitterId);
+    account = await sorobanServer.getAccount(submitterId);
+    assert(account != null);
+    accountA = account!;
+
     RestoreFootprintOperation restoreOp =
         RestoreFootprintOperationBuilder().build();
     transaction =
@@ -102,7 +120,7 @@ void main() {
     // set transaction data, add resource fee and sign transaction
     transaction.sorobanTransactionData = simulateResponse.transactionData;
     transaction.addResourceFee(simulateResponse.minResourceFee!);
-    transaction.sign(submitterKeypair, Network.TESTNET);
+    transaction.sign(submitterKeypair, network);
 
     // check transaction xdr encoding and decoding back and forth
     String transactionEnvelopeXdr = transaction.toEnvelopeXdrBase64();
@@ -128,7 +146,9 @@ void main() {
     await Future.delayed(Duration(seconds: 5));
 
     // load account
-    AccountResponse accountA = await sdk.accounts.account(submitterId);
+    Account? account = await sorobanServer.getAccount(submitterId);
+    assert(account != null);
+    Account accountA = account!;
 
     ExtendFootprintTTLOperation bumpFunction =
         ExtendFootprintTTLOperationBuilder(extendTo).build();
@@ -147,7 +167,7 @@ void main() {
     XdrSorobanResources resources = XdrSorobanResources(
         footprint, XdrUint32(0), XdrUint32(0), XdrUint32(0));
     XdrSorobanTransactionData transactionData =
-        XdrSorobanTransactionData(XdrExtensionPoint(0), resources, XdrInt64(0));
+        XdrSorobanTransactionData(XdrSorobanTransactionDataExt(0), resources, XdrInt64(0));
 
     transaction.sorobanTransactionData = transactionData;
 
@@ -159,11 +179,14 @@ void main() {
     assert(simulateResponse.resultError == null);
     assert(simulateResponse.transactionData != null);
 
-    accountA = await sdk.accounts.account(submitterId);
+    account = await sorobanServer.getAccount(submitterId);
+    assert(account != null);
+    accountA = account!;
+
     // set transaction data, add resource fee and sign transaction
     transaction.sorobanTransactionData = simulateResponse.transactionData;
     transaction.addResourceFee(simulateResponse.minResourceFee!);
-    transaction.sign(submitterKeypair, Network.TESTNET);
+    transaction.sign(submitterKeypair, network);
 
     // check transaction xdr encoding and decoding back and forth
     String transactionEnvelopeXdr = transaction.toEnvelopeXdrBase64();
@@ -194,8 +217,8 @@ void main() {
     // check operation response from horizon
     Page<OperationResponse> operations =
         await sdk.operations.forTransaction(sendResponse.hash!).execute();
-    assert(operations.records != null && operations.records!.length > 0);
-    OperationResponse operationResponse = operations.records!.first;
+    assert(operations.records.isNotEmpty);
+    OperationResponse operationResponse = operations.records.first;
 
     if (operationResponse is ExtendFootprintTTLOperationResponse) {
       assert("extend_footprint_ttl" == operationResponse.type);
@@ -205,14 +228,14 @@ void main() {
   }
 
   group('all tests', () {
-    test('test restore footprint', () async {
-      await restoreContractFootprint(authContractPath);
-    });
 
     test('test upload auth contract', () async {
       await Future.delayed(Duration(seconds: 5));
       // load account
-      AccountResponse submitter = await sdk.accounts.account(submitterId);
+      Account? account = await sorobanServer.getAccount(submitterId);
+      assert(account != null);
+      Account submitter = account!;
+
       // load contract wasm file
       Uint8List contractCode = await Util.readFile(authContractPath);
 
@@ -234,7 +257,7 @@ void main() {
       // set transaction data, add resource fee and sign transaction
       transaction.sorobanTransactionData = simulateResponse.transactionData;
       transaction.addResourceFee(simulateResponse.minResourceFee!);
-      transaction.sign(submitterKeypair, Network.TESTNET);
+      transaction.sign(submitterKeypair, network);
 
       // check transaction xdr encoding and decoding back and forth
       String transactionEnvelopeXdr = transaction.toEnvelopeXdrBase64();
@@ -261,10 +284,15 @@ void main() {
       assert(authContractWasmId != null);
 
       // reload account for current sequence nr
-      AccountResponse submitter = await sdk.accounts.account(submitterId);
+      Account? account = await sorobanServer.getAccount(submitterId);
+      assert(account != null);
+      Account submitter = account!;
 
-      CreateContractHostFunction function = CreateContractHostFunction(
-          Address.forAccountId(submitterId), authContractWasmId!);
+      /*CreateContractHostFunction function = CreateContractHostFunction(
+          Address.forAccountId(submitterId), authContractWasmId!);*/
+      CreateContractWithConstructorHostFunction function =
+          CreateContractWithConstructorHostFunction(
+              Address.forAccountId(submitterId), authContractWasmId!, []);
       InvokeHostFunctionOperation operation =
           InvokeHostFuncOpBuilder(function).build();
 
@@ -283,7 +311,7 @@ void main() {
       transaction.sorobanTransactionData = simulateResponse.transactionData;
       transaction.addResourceFee(simulateResponse.minResourceFee!);
       transaction.setSorobanAuth(simulateResponse.sorobanAuth);
-      transaction.sign(submitterKeypair, Network.TESTNET);
+      transaction.sign(submitterKeypair, network);
 
       // send transaction to soroban rpc server
       SendTransactionResponse sendResponse =
@@ -297,12 +325,19 @@ void main() {
       assert(authContractId != null);
     });
 
+    test('test restore footprint', () async {
+      await restoreContractFootprint(authContractPath);
+    });
+
     test('test invoke auth account', () async {
       // submitter and invoker use are NOT the same
       // we need to sign auth
       assert(authContractId != null);
+
       // reload account for sequence number
-      AccountResponse submitter = await sdk.accounts.account(submitterId);
+      Account? account = await sorobanServer.getAccount(submitterId);
+      assert(account != null);
+      Account submitter = account!;
 
       Address invokerAddress = Address.forAccountId(invokerId);
       String functionName = "increment";
@@ -341,10 +376,10 @@ void main() {
         a.credentials.addressCredentials!.signatureExpirationLedger =
             latestLedgerResponse.sequence! + 10;
         // sign
-        a.sign(invokerKeypair, Network.TESTNET);
+        a.sign(invokerKeypair, network);
       }
       transaction.setSorobanAuth(auth);
-      transaction.sign(submitterKeypair, Network.TESTNET);
+      transaction.sign(submitterKeypair, network);
 
       // check transaction xdr encoding and decoding back and forth
       String transactionEnvelopeXdr = transaction.toEnvelopeXdrBase64();
@@ -388,8 +423,8 @@ void main() {
       // check operation response from horizon
       Page<OperationResponse> operations =
           await sdk.operations.forTransaction(sendResponse.hash!).execute();
-      assert(operations.records != null && operations.records!.length > 0);
-      OperationResponse operationResponse = operations.records!.first;
+      assert(operations.records.isNotEmpty);
+      OperationResponse operationResponse = operations.records.first;
       if (operationResponse is InvokeHostFunctionOperationResponse) {
         assert("HostFunctionTypeHostFunctionTypeInvokeContract" ==
             operationResponse.function);
@@ -403,8 +438,10 @@ void main() {
       // no need to sign auth
       assert(authContractId != null);
 
-      // reload account for sequence number
-      AccountResponse invoker = await sdk.accounts.account(invokerId);
+      // load invoker account for sequence number
+      Account? account = await sorobanServer.getAccount(invokerId);
+      assert(account != null);
+      Account invoker = account!;
 
       Address invokerAddress = Address.forAccountId(invokerId);
       String functionName = "increment";
@@ -432,7 +469,7 @@ void main() {
       transaction.sorobanTransactionData = simulateResponse.transactionData;
       transaction.addResourceFee(simulateResponse.minResourceFee!);
       transaction.setSorobanAuth(simulateResponse.sorobanAuth);
-      transaction.sign(invokerKeypair, Network.TESTNET);
+      transaction.sign(invokerKeypair, network);
 
       // check transaction xdr encoding and decoding back and forth
       String transactionEnvelopeXdr = transaction.toEnvelopeXdrBase64();

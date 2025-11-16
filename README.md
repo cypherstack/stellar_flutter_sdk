@@ -2,6 +2,7 @@
 
 ![Dart](https://img.shields.io/badge/Dart-green.svg)
 ![Flutter](https://img.shields.io/badge/Flutter-blue.svg)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Soneso/stellar_flutter_sdk)
 
 The Soneso open source Stellar SDK for Flutter is build with Dart and provides APIs to build and sign transactions, connect and query [Horizon](https://github.com/stellar/go/tree/master/services/horizon).
 
@@ -9,10 +10,14 @@ The Soneso open source Stellar SDK for Flutter is build with Dart and provides A
 
 ### From pub.dev
 1. Add the dependency to your pubspec.yaml file:
+
+Latest stable release:
+
 ```
 dependencies:
-  stellar_flutter_sdk: ^1.7.6
+  stellar_flutter_sdk: ^2.1.8
 ```
+
 2. Install it (command line or IDE):
 ```
 flutter pub get
@@ -252,6 +257,17 @@ if (response.success) {
 }
 ```
 
+Send async:
+```dart
+//...
+
+// Unlike the synchronous version [submitTransaction], which blocks 
+// and waits for the transaction to be ingested in Horizon, 
+// this endpoint relays the response from core directly back to the user.
+SubmitAsyncTransactionResponse response = await sdk.submitAsyncTransaction(transaction);
+print(response.hash);
+```
+
 ### 5. Resolving a stellar address by using Federation
 
 ```dart
@@ -288,7 +304,7 @@ print(response.memo);
 | [Create passive sell offer](documentation/sdk_examples/create_passive_sell_offer.md)                     | Creates, updates and deletes an offer to sell one asset for another, otherwise known as a "ask" order or “offer” on a traditional orderbook, _without taking a reverse offer of equal price_.                                                         | [Create passive sell offer](https://www.stellar.org/developers/learn/concepts/list-of-operations.html#create-passive-sell-offer)                                                                                                                                                                     |
 | [Change trust](documentation/sdk_examples/change_trust.md)                                               | Creates, updates, and deletes a trustline.                                                                                                                                                                                                            | [Change trust](https://www.stellar.org/developers/learn/concepts/list-of-operations.html#change-trust) and [Assets documentation](https://www.stellar.org/developers/learn/concepts/assets.html)                                                                                                     |
 | [Allow trust](documentation/sdk_examples/allow_trust.md)                                                 | Updates the authorized flag of an existing trustline.                                                                                                                                                                                                 | [Allow trust](https://www.stellar.org/developers/learn/concepts/list-of-operations.html#allow-trust) and [Assets documentation](https://www.stellar.org/developers/learn/concepts/assets.html)                                                                                                       |
-| [Stream payments](documentation/sdk_examples/stream_payments.md)                                         | Listens for payments received by a given account.                                                                                                                                                                                                     | [Streaming](https://developers.stellar.org/api/introduction/streaming/)                                                                                                                                                                                                                              |
+| [Stream payments](documentation/sdk_examples/stream_payments.md)                                         | Listens for payments received by a given account.                                                                                                                                                                                                     | [Streaming](https://developers.stellar.org/docs/data/apis/horizon/api-reference/structure/streaming)                                                                                                                                                                                                                              |
 | [Fee bump transaction](documentation/sdk_examples/fee_bump.md)                                           | Fee bump transactions allow an arbitrary account to pay the fee for a transaction.                                                                                                                                                                    | [Fee bump transactions](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0015.md)                                                                                                                                                                                                    |
 | [Muxed accounts](documentation/sdk_examples/muxed_account_payment.md)                                    | In this example we will see how to use a muxed account in a payment operation.                                                                                                                                                                        | [First-class multiplexed accounts](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0027.md)                                                                                                                                                                                         |
 | [SEP-0001: stellar.toml](documentation/sdk_examples/sep-0001-toml.md)                                    | In this example you can find out how to obtain data about an organization’s Stellar integration.                                                                                                                                                      | [SEP-0001](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md)                                                                                                                                                                                                            |
@@ -296,6 +312,7 @@ print(response.memo);
 | [SEP-0005: Key derivation](documentation/sdk_examples/sep-0005-key-derivation.md)                        | In this examples you can see how to generate 12 or 24 words mnemonics for different languages using the Flutter SDK, how to generate key pairs from a mnemonic (with and without BIP 39 passphrase) and how to generate key pairs from a BIP 39 seed. | [SEP-0005](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md)                                                                                                                                                                                                            |
 | [SEP-0006: Deposit and Withdrawal API](documentation/sdk_examples/sep-0006-transfer.md)                  | In this examples you can see how to use the sdk to communicate with anchors.                                                                                                                                                                          | [SEP-0006](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0006.md)                                                                                                                                                                                                            |
 | [SEP-0007: URI Scheme to facilitate delegated signing](documentation/sdk_examples/sep-0007-urischeme.md) | In this examples you can see how to use the sdk to support SEP-0007 in your wallet.                                                                                                                                                                   | [SEP-0007](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0007.md)                                                                                                                                                                                                            |
+| [SEP-0008: Regulated Assets](documentation/sdk_examples/sep-0008.md)                           | In this example you can see how to use the sdk to support Regulated Assets in your wallet.                                                                                                                                                            | [SEP-0008](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0008.md)                                                                                                                                                                                                            |
 | [SEP-0010: Stellar Web Authentication](documentation/sdk_examples/sep-0010-webauth.md)                   | This example shows how to authenticate with any web service which requires a Stellar account ownership verification.                                                                                                                                  | [SEP-0010](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md)                                                                                                                                                                                                            |
 | [SEP-0011: Txrep](documentation/sdk_examples/sep-0011-txrep.md)                                          | This example shows how to  to generate Txrep (human-readable low-level representation of Stellar transactions) from a transaction and how to create a transaction object from a Txrep string.                                                         | [SEP-0011](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0011.md)                                                                                                                                                                                                            |
 | [SEP-0012: KYC API](documentation/sdk_examples/sep-0012-kyc.md)                                          | In this examples you can see how to use the sdk to send KYC data to anchors and other services.                                                                                                                                                       | [SEP-0012](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0012.md)                                                                                                                                                                                                            |
@@ -317,6 +334,7 @@ You can find additional documentation including the API documentation in the [do
 - [SEP-0005 (Key derivation)](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0005.md)
 - [SEP-0006: Deposit and Withdrawal API](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0006.md) 
 - [SEP-0007: URI Scheme to facilitate delegated signing](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0007.md)
+- [SEP-0008: Regulated Assets](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0008.md)
 - [SEP-0009: Standard KYC Fields](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0009.md)
 - [SEP-0010 (Stellar Web Authentication)](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md)
 - [SEP-0011 (Txrep)](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0011.md)
@@ -331,13 +349,41 @@ You can find additional documentation including the API documentation in the [do
 
 This SDK provides [support for Soroban](https://github.com/Soneso/stellar_flutter_sdk/blob/master/soroban.md). 
 
+## Soroban Passkey support
 
-## How to contribute
+This SDK provides experimental passkey support for Soroban Smart Wallets.
+A simple example on how you can use the SDK to experiment with Soroban Smart Wallets can be found [here](https://github.com/Soneso/soroban_flutter_passkey).
 
-Please read our [Contribution Guide](https://github.com/Soneso/stellar_flutter_sdk/blob/master/CONTRIBUTING.md).
+We also provide a comprehensive Flutter Passkey Kit for working with Soroban Smart Wallets. You can find it here: [Soroban Flutter PasskeyKit](https://github.com/Soneso/flutter_passkey_kit).
 
-Then please [sign the Contributor License Agreement](https://goo.gl/forms/hS2KOI8d7WcelI892).
+## Compatibility matrices
+- [Horizon API compatibility matrix](https://github.com/Soneso/stellar_flutter_sdk/blob/master/compatibility/horizon/HORIZON_COMPATIBILITY_MATRIX.md)
+- [RPC API compatibility matrix](https://github.com/Soneso/stellar_flutter_sdk/blob/master/compatibility/rpc/RPC_COMPATIBILITY_MATRIX.md)
+- [SEP support compatibility matrices](https://github.com/Soneso/stellar_flutter_sdk/tree/master/compatibility/sep)
 
-## License
+### Feedback & Feature Requests
 
-The Stellar Sdk for Flutter is licensed under an MIT license. See the [LICENSE](https://github.com/Soneso/stellar_flutter_sdk/blob/master/LICENSE) file for details.
+We’d love to hear from you!
+If you’re using this SDK in your project, your feedback is incredibly valuable for helping us improve.
+
+- ✅ What’s working well?
+- ⚡ What could be improved?
+- 🌟 Any features you’d like to see in the future?
+
+👉 Please share your thoughts in [Discussions](https://github.com/Soneso/stellar_flutter_sdk/discussions),  
+or open an issue directly:
+- [🐞 Bug Report](https://github.com/Soneso/stellar_flutter_sdk/issues/new?template=bug_report.yml)
+- [🌟 Feature Request](https://github.com/Soneso/stellar_flutter_sdk/issues/new?template=feature_request.yml)
+
+Even a couple of quick notes go a long way — thank you for helping us make the SDK better for the whole Stellar community! 🙏
+
+## Contributing
+
+Contributions are welcome! 🚀 There are several ways you can help improve this SDK:
+
+- 🐞 [Report bugs](https://github.com/Soneso/stellar_flutter_sdk/issues/new?template=bug_report.yml)
+- 🌟 [Request features](https://github.com/Soneso/stellar_flutter_sdk/issues/new?template=feature_request.yml)
+- 💬 Share your ideas in [Discussions](https://github.com/Soneso/stellar_flutter_sdk/discussions)
+- 🔧 Submit a Pull Request with code improvements
+
+Please check out our [Contributing Guide](./CONTRIBUTING.md) for details. 🙏

@@ -4,7 +4,6 @@
 
 import "dart:convert";
 import 'dart:typed_data';
-import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 
 import 'muxed_account.dart';
 import 'key_pair.dart';
@@ -20,34 +19,91 @@ import 'xdr/xdr_transaction.dart';
 import 'xdr/xdr_type.dart';
 import 'xdr/xdr_memo.dart';
 import 'account.dart';
+import 'invoke_host_function_operation.dart';
+import 'soroban/soroban_auth.dart';
 
+/// Base class for all Stellar transaction types.
+///
+/// Provides common functionality for transaction signing, hashing, and XDR serialization.
+/// This abstract class is the foundation for both standard [Transaction] and
+/// [FeeBumpTransaction] types.
+///
+/// Key features:
+/// - Transaction signing with one or more keypairs
+/// - Hash signature verification
+/// - XDR envelope creation and parsing
+/// - Network-specific transaction hashing
+///
+/// Transaction types:
+/// - [Transaction]: Standard transaction with operations
+/// - [FeeBumpTransaction]: Fee bump wrapper for existing transactions
+///
+/// Example:
+/// ```dart
+/// // Sign a transaction
+/// transaction.sign(keyPair, Network.TESTNET);
+///
+/// // Get transaction hash
+/// Uint8List hash = transaction.hash(Network.TESTNET);
+///
+/// // Convert to XDR for submission
+/// String xdr = transaction.toEnvelopeXdrBase64();
+///
+/// // Parse from XDR
+/// AbstractTransaction tx = AbstractTransaction.fromEnvelopeXdrString(xdr);
+/// ```
+///
+/// See also:
+/// - [Transaction] for standard transactions
+/// - [FeeBumpTransaction] for fee bump transactions
+/// - [Stellar developer docs](https://developers.stellar.org)
 abstract class AbstractTransaction {
   late List<XdrDecoratedSignature> _mSignatures;
   static const int MIN_BASE_FEE = 100;
 
+  /// Creates a new transaction with an empty signature list.
   AbstractTransaction() {
     _mSignatures = [];
   }
 
-  /// Signs the transaction for the [signer] and given [network] passphrase.
+  /// Signs the transaction with the given keypair for a specific network.
+  ///
+  /// Adds a signature to this transaction using the provided [signer] keypair.
+  /// The signature is computed over the transaction hash for the specified [network].
+  /// Multiple signatures can be added by calling this method multiple times with
+  /// different signers.
+  ///
+  /// Parameters:
+  /// - [signer] The [KeyPair] to sign with (must have the private key)
+  /// - [network] The [Network] passphrase (e.g., Network.TESTNET or Network.PUBLIC)
+  ///
+  /// Security notes:
+  /// - Always verify you're signing for the correct network
+  /// - Never reuse signatures across different networks
+  /// - The transaction hash includes the network passphrase to prevent replay attacks
+  ///
+  /// Example:
+  /// ```dart
+  /// transaction.sign(sourceKeyPair, Network.TESTNET);
+  /// // For multi-sig, add additional signatures
+  /// transaction.sign(secondKeyPair, Network.TESTNET);
+  /// ```
   void sign(KeyPair signer, Network network) {
     _mSignatures.add(signer.signDecorated(this.hash(network)));
   }
 
   /// Adds a sha256Hash signature to this transaction by revealing [preimage].
   void signHash(Uint8List preimage) {
-    XdrSignature signature = XdrSignature();
-    signature.signature = preimage;
+    XdrSignature signature = XdrSignature(preimage);
 
     Uint8List hash = Util.hash(preimage);
     Uint8List signatureHintBytes = Uint8List.fromList(
         hash.getRange(hash.length - 4, hash.length).toList());
-    XdrSignatureHint signatureHint = XdrSignatureHint();
-    signatureHint.signatureHint = signatureHintBytes;
 
-    XdrDecoratedSignature decoratedSignature = XdrDecoratedSignature();
-    decoratedSignature.hint = signatureHint;
-    decoratedSignature.signature = signature;
+    XdrSignatureHint signatureHint = XdrSignatureHint(signatureHintBytes);
+
+    XdrDecoratedSignature decoratedSignature =
+        XdrDecoratedSignature(signatureHint, signature);
 
     _mSignatures.add(decoratedSignature);
   }
@@ -57,12 +113,22 @@ abstract class AbstractTransaction {
     return Util.hash(this.signatureBase(network));
   }
 
+  /// Generates the signature base for this transaction.
+  ///
+  /// Returns the raw bytes that should be signed, consisting of the network ID
+  /// hash, envelope type, and transaction XDR. This is used internally for signing.
   Uint8List signatureBase(Network network);
 
+  /// Gets the list of signatures attached to this transaction.
   List<XdrDecoratedSignature> get signatures => _mSignatures;
+
+  /// Sets the list of signatures for this transaction.
   set signatures(List<XdrDecoratedSignature> value) =>
       this._mSignatures = value;
 
+  /// Converts this transaction to its XDR envelope representation.
+  ///
+  /// Returns the complete transaction envelope including signatures.
   XdrTransactionEnvelope toEnvelopeXdr();
 
   /// Returns a base64-encoded TransactionEnvelope XDR object of this transaction.
@@ -74,6 +140,10 @@ abstract class AbstractTransaction {
     return base64Encode(xdrOutputStream.bytes);
   }
 
+  /// Creates a transaction from its XDR transaction envelope representation.
+  ///
+  /// Automatically detects the envelope type (v0, v1, or fee bump) and returns
+  /// the appropriate transaction instance.
   static AbstractTransaction fromEnvelopeXdr(XdrTransactionEnvelope envelope) {
     switch (envelope.discriminant) {
       case XdrEnvelopeType.ENVELOPE_TYPE_TX:
@@ -89,7 +159,9 @@ abstract class AbstractTransaction {
     }
   }
 
-  /// Creates a [Transaction] instance from an xdr [envelope] string representing a TransactionEnvelope.
+  /// Creates a transaction from a base64-encoded XDR envelope string.
+  ///
+  /// Decodes and parses the XDR string to create the appropriate transaction type.
   static AbstractTransaction fromEnvelopeXdrString(String envelope) {
     Uint8List bytes = base64Decode(envelope);
     XdrTransactionEnvelope transactionEnvelope =
@@ -98,14 +170,61 @@ abstract class AbstractTransaction {
   }
 }
 
-/// Represents <a href="https://www.stellar.org/developers/learn/concepts/transactions.html" target="_blank">Transaction</a> in the Stellar network.
+/// Represents a transaction in the Stellar network.
+///
+/// A transaction is a grouping of operations that are executed atomically on the
+/// Stellar ledger. Transactions are the fundamental unit of change in Stellar -
+/// they contain one or more operations and must be signed by the source account(s)
+/// before submission to the network.
+///
+/// Transaction workflow:
+/// 1. Build the transaction with operations using [TransactionBuilder]
+/// 2. Sign the transaction with one or more keypairs using [sign]
+/// 3. Convert to XDR format using [toEnvelopeXdrBase64]
+/// 4. Submit the XDR to the network via Horizon or Soroban RPC
+///
+/// Example:
+/// ```dart
+/// // Load the source account from the network
+/// Account sourceAccount = await sdk.accounts.account(sourceKeyPair.accountId);
+///
+/// // Build a transaction with a payment operation
+/// Transaction transaction = TransactionBuilder(sourceAccount)
+///   .addOperation(
+///     PaymentOperationBuilder(
+///       destinationAccountId,
+///       Asset.native(),
+///       "100.50"
+///     ).build()
+///   )
+///   .addMemo(Memo.text("Payment memo"))
+///   .build();
+///
+/// // Sign the transaction
+/// transaction.sign(sourceKeyPair, Network.TESTNET);
+///
+/// // Submit to the network
+/// SubmitTransactionResponse response = await sdk.submitTransaction(transaction);
+/// ```
+///
+/// Security considerations:
+/// - Always verify the network passphrase matches your intended network
+/// - Review all operations before signing
+/// - Keep private keys secure and never expose them
+/// - Validate transaction results before considering operations complete
+///
+/// See also:
+/// - [TransactionBuilder] for constructing transactions
+/// - [Operation] for available operation types
+/// - [Network] for network passphrases
+/// - [Stellar developer docs](https://developers.stellar.org)
 class Transaction extends AbstractTransaction {
   int _mFee;
   int get fee => this._mFee;
   set fee(int value) => this._mFee = value;
 
   MuxedAccount _mSourceAccount;
-  int _mSequenceNumber;
+  BigInt _mSequenceNumber;
   List<Operation> _mOperations;
   Memo? _mMemo;
   TransactionPreconditions? _mPreconditions;
@@ -116,6 +235,21 @@ class Transaction extends AbstractTransaction {
   set sorobanTransactionData(XdrSorobanTransactionData? value) =>
       this._sorobanTransactionData = value;
 
+  /// Creates a new Transaction.
+  ///
+  /// Parameters:
+  /// - [_mSourceAccount] Source account paying the transaction fee
+  /// - [_mFee] Total transaction fee in stroops
+  /// - [_mSequenceNumber] Source account sequence number
+  /// - [_mOperations] List of operations to execute (at least one required)
+  /// - [memo] Optional memo attached to the transaction
+  /// - [preconditions] Optional transaction preconditions (time bounds, etc.)
+  /// - [sorobanTransactionData] Optional Soroban resource footprint data
+  ///
+  /// Throws:
+  /// - [Exception] If no operations are provided
+  ///
+  /// Note: Use [TransactionBuilder] for easier transaction construction.
   Transaction(this._mSourceAccount, this._mFee, this._mSequenceNumber,
       this._mOperations, Memo? memo, TransactionPreconditions? preconditions,
       {XdrSorobanTransactionData? sorobanTransactionData})
@@ -145,7 +279,7 @@ class Transaction extends AbstractTransaction {
 
   MuxedAccount get sourceAccount => _mSourceAccount;
 
-  int get sequenceNumber => _mSequenceNumber;
+  BigInt get sequenceNumber => _mSequenceNumber;
 
   Memo? get memo => _mMemo;
 
@@ -155,6 +289,18 @@ class Transaction extends AbstractTransaction {
   /// Returns the list of operations in this transaction.
   List<Operation> get operations => _mOperations;
 
+  /// Adds additional resource fee to the transaction fee.
+  ///
+  /// This method is used for Soroban smart contract transactions where resource
+  /// fees are calculated separately and added to the base transaction fee.
+  ///
+  /// Parameters:
+  /// - [resourceFee] The additional resource fee in stroops
+  ///
+  /// Example:
+  /// ```dart
+  /// transaction.addResourceFee(50000);
+  /// ```
   addResourceFee(int resourceFee) {
     this._mFee += resourceFee;
   }
@@ -164,7 +310,7 @@ class Transaction extends AbstractTransaction {
     // fee
     XdrUint32 fee = XdrUint32(_mFee);
     // sequenceNumber
-    XdrInt64 sequenceNumberUint = XdrInt64(_mSequenceNumber);
+    XdrBigInt64 sequenceNumberUint = XdrBigInt64(_mSequenceNumber);
 
     XdrPublicKey sourcePublickKey =
         KeyPair.fromAccountId(_mSourceAccount.ed25519AccountId).xdrPublicKey;
@@ -190,6 +336,7 @@ class Transaction extends AbstractTransaction {
         XdrTransactionV0Ext(0));
   }
 
+  /// Converts this transaction to base64-encoded XDR format.
   String toXdrBase64() {
     XdrTransaction xdr = this.toXdr();
     XdrDataOutputStream xdrOutputStream = XdrDataOutputStream();
@@ -197,13 +344,32 @@ class Transaction extends AbstractTransaction {
     return base64Encode(xdrOutputStream.bytes);
   }
 
-  /// Generates a V1 Transaction XDR object for this transaction.
+  /// Converts this transaction to its XDR representation.
+  ///
+  /// Generates a V1 Transaction XDR object that can be serialized for network
+  /// transmission. The XDR (External Data Representation) format is the binary
+  /// encoding used by the Stellar protocol.
+  ///
+  /// This method includes all transaction components:
+  /// - Source account
+  /// - Fee
+  /// - Sequence number
+  /// - Operations
+  /// - Memo
+  /// - Preconditions
+  /// - Soroban transaction data (if applicable)
+  ///
+  /// Returns: [XdrTransaction] representation of this transaction.
+  ///
+  /// See also:
+  /// - [toEnvelopeXdrBase64] to get the signed envelope as base64
+  /// - [toXdrBase64] to get just the transaction (without signatures) as base64
   XdrTransaction toXdr() {
     // fee
     XdrUint32 fee = XdrUint32(_mFee);
 
     // sequenceNumber
-    XdrInt64 sequenceNumberUint = XdrInt64(_mSequenceNumber);
+    XdrBigInt64 sequenceNumberUint = XdrBigInt64(_mSequenceNumber);
 
     // operations
     List<XdrOperation> operations = List<XdrOperation>.empty(
@@ -239,7 +405,7 @@ class Transaction extends AbstractTransaction {
     XdrTransaction? tx = envelope.tx;
     int mFee = tx.fee.uint32;
 
-    int mSequenceNumber = tx.seqNum.sequenceNumber.int64;
+    BigInt mSequenceNumber = tx.seqNum.sequenceNumber.bigInt;
     Memo? mMemo = Memo.fromXdr(tx.memo);
     TransactionPreconditions mPreconditions =
         TransactionPreconditions.fromXdr(tx.preconditions);
@@ -273,9 +439,12 @@ class Transaction extends AbstractTransaction {
     int? mFee = tx.fee.uint32;
     String mSourceAccount =
         KeyPair.fromPublicKey(tx.sourceAccountEd25519.uint256).accountId;
-    int mSequenceNumber = tx.seqNum.sequenceNumber.int64;
+    BigInt mSequenceNumber = tx.seqNum.sequenceNumber.bigInt;
     Memo mMemo = Memo.fromXdr(tx.memo);
-    TimeBounds? mTimeBounds = TimeBounds.fromXdr(tx.timeBounds!);
+    TimeBounds? mTimeBounds;
+    if (tx.timeBounds != null) {
+      mTimeBounds = TimeBounds.fromXdr(tx.timeBounds!);
+    }
 
     List<Operation> mOperations = List<Operation>.empty(growable: true);
     for (int i = 0; i < tx.operations.length; i++) {
@@ -312,12 +481,33 @@ class Transaction extends AbstractTransaction {
     return xdrTe;
   }
 
-  /// Builds a new TransactionBuilder object.
+  /// Creates a new transaction builder for the specified source account.
+  ///
+  /// Returns: [TransactionBuilder] instance for fluent transaction construction.
   static TransactionBuilder builder(TransactionBuilderAccount sourceAccount) {
     return TransactionBuilder(sourceAccount);
   }
 
-  /// sets soroban auth to the host function of the invoke contract operation if any.
+  /// Sets Soroban authorization entries for invoke contract operations.
+  ///
+  /// This method applies the provided authorization entries to all
+  /// [InvokeHostFunctionOperation] instances in the transaction. Used for
+  /// Soroban smart contract invocations that require authorization.
+  ///
+  /// Parameters:
+  /// - [auth] List of authorization entries, or null to clear all authorizations
+  ///
+  /// Example:
+  /// ```dart
+  /// List<SorobanAuthorizationEntry> authEntries = [
+  ///   SorobanAuthorizationEntry(...)
+  /// ];
+  /// transaction.setSorobanAuth(authEntries);
+  /// ```
+  ///
+  /// See also:
+  /// - [InvokeHostFunctionOperation] for Soroban contract invocations
+  /// - [SorobanAuthorizationEntry] for authorization data
   setSorobanAuth(List<SorobanAuthorizationEntry>? auth) {
     List<SorobanAuthorizationEntry> auth2Set =
         List<SorobanAuthorizationEntry>.empty(growable: true);
@@ -332,7 +522,41 @@ class Transaction extends AbstractTransaction {
   }
 }
 
-/// Builds a Transaction object.
+/// Builder class for constructing Stellar transactions.
+///
+/// TransactionBuilder provides a fluent interface for creating transactions with
+/// operations, memos, preconditions, and fees. The builder pattern ensures that
+/// transactions are constructed correctly with all required components.
+///
+/// The builder automatically manages:
+/// - Sequence number incrementation
+/// - Fee calculation based on operation count
+/// - Transaction assembly and validation
+///
+/// Example:
+/// ```dart
+/// // Basic transaction with payment
+/// Transaction tx = TransactionBuilder(sourceAccount)
+///   .addOperation(paymentOperation)
+///   .addMemo(Memo.text("Payment"))
+///   .build();
+///
+/// // Transaction with multiple operations and preconditions
+/// Transaction tx = TransactionBuilder(sourceAccount)
+///   .addOperation(operation1)
+///   .addOperation(operation2)
+///   .setMaxOperationFee(1000)
+///   .addPreconditions(
+///     TransactionPreconditions()
+///       ..timeBounds = TimeBounds(0, deadline)
+///   )
+///   .build();
+/// ```
+///
+/// See also:
+/// - [Transaction] for the resulting transaction object
+/// - [Operation] for available operations
+/// - [TransactionPreconditions] for advanced preconditions
 class TransactionBuilder {
   TransactionBuilderAccount _mSourceAccount;
   Memo? _mMemo;
@@ -346,13 +570,21 @@ class TransactionBuilder {
     _mOperations = [];
   }
 
-  /// Adds an <a href="https://www.stellar.org/developers/learn/concepts/list-of-operations.html" target="_blank">operation</a> to this transaction.
+  /// Adds an operation to this transaction.
+  ///
+  /// See [Operation] for available operation types and
+  /// [Stellar developer docs](https://developers.stellar.org)
+  /// for details.
   TransactionBuilder addOperation(Operation operation) {
     _mOperations.add(operation);
     return this;
   }
 
-  /// Adds a <a href="https://www.stellar.org/developers/learn/concepts/transactions.html" target="_blank">memo</a> to this transaction.
+  /// Adds a memo to this transaction.
+  ///
+  /// A memo is optional metadata attached to the transaction.
+  /// See [Stellar developer docs](https://developers.stellar.org)
+  /// for details.
   TransactionBuilder addMemo(Memo memo) {
     if (_mMemo != null) {
       throw Exception("Memo has been already added.");
@@ -361,13 +593,21 @@ class TransactionBuilder {
     return this;
   }
 
+  /// Adds transaction preconditions (time bounds, ledger bounds, etc.).
+  ///
+  /// Returns this builder for method chaining.
   TransactionBuilder addPreconditions(TransactionPreconditions preconditions) {
     _mPreconditions = preconditions;
     return this;
   }
 
-  /// Adds <a href="https://www.stellar.org/developers/learn/concepts/transactions.html" target="_blank">time-bounds</a> to this transaction.
-  /// deprecated this method will be removed in upcoming releases, use <code>addPreconditions()</code> instead for more control over preconditions.
+  /// Adds time-bounds to this transaction.
+  ///
+  /// Deprecated: This method will be removed in upcoming releases. Use [addPreconditions]
+  /// instead for more control over transaction preconditions.
+  ///
+  /// See [Stellar developer docs](https://developers.stellar.org)
+  /// for details.
   @Deprecated('Use [addPreconditions()]')
   TransactionBuilder addTimeBounds(TimeBounds timeBounds) {
     if (_mPreconditions?.timeBounds != null) {
@@ -378,6 +618,10 @@ class TransactionBuilder {
     return this;
   }
 
+  /// Sets the maximum fee per operation in stroops.
+  ///
+  /// The total transaction fee is calculated as: maxOperationFee * operationCount.
+  /// Returns this builder for method chaining.
   TransactionBuilder setMaxOperationFee(int maxOperationFee) {
     if (maxOperationFee < AbstractTransaction.MIN_BASE_FEE) {
       throw new Exception(
@@ -407,18 +651,85 @@ class TransactionBuilder {
   }
 }
 
-/// Represents <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0015.md" target="_blank">Fee Bump Transaction</a> in Stellar network.
+/// Represents [Fee Bump Transaction](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0015.md) in Stellar network.
+/// A fee bump transaction that wraps an existing transaction with a higher fee.
+///
+/// Fee bump transactions (introduced in CAP-15) allow anyone to increase the
+/// fee of a transaction without requiring the original signer. This enables:
+/// - Transaction sponsors paying fees for others
+/// - Fee bumping for stuck transactions
+/// - Third-party fee services
+///
+/// Structure:
+/// - Wraps a complete inner transaction
+/// - Specifies a new fee account (fee source)
+/// - Sets a higher total fee
+/// - Has its own signatures (separate from inner transaction)
+///
+/// Fee requirements:
+/// - Fee must be >= inner transaction fee
+/// - Fee must be >= MIN_BASE_FEE * (inner operations + 1)
+/// - Fee account must have sufficient balance
+///
+/// Protocol specification:
+/// - [CAP-15](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0015.md)
+///
+/// Example:
+/// ```dart
+/// // Original transaction (already signed)
+/// Transaction originalTx = TransactionBuilder(sourceAccount)
+///   .addOperation(paymentOp)
+///   .build();
+/// originalTx.sign(sourceKeyPair, Network.TESTNET);
+///
+/// // Create fee bump transaction
+/// FeeBumpTransaction feeBumpTx = FeeBumpTransactionBuilder(originalTx)
+///   .setBaseFee(200)
+///   .setFeeAccount(sponsorAccountId)
+///   .build();
+///
+/// // Sign with fee account
+/// feeBumpTx.sign(sponsorKeyPair, Network.TESTNET);
+///
+/// // Submit the fee bump transaction
+/// SubmitTransactionResponse response = await sdk.submitTransaction(feeBumpTx);
+/// ```
+///
+/// Important notes:
+/// - Inner transaction must be a v1 envelope
+/// - Inner transaction must already be signed
+/// - Fee bump transaction requires separate signature from fee account
+/// - If submitted, both transactions execute atomically
+///
+/// See also:
+/// - [FeeBumpTransactionBuilder] for constructing fee bump transactions
+/// - [Transaction] for the inner transaction type
+/// - [MuxedAccount] for fee account specification
 class FeeBumpTransaction extends AbstractTransaction {
   int _mFee;
   MuxedAccount _mFeeAccount;
   Transaction _mInner;
 
+  /// Gets the total fee for this fee bump transaction.
   int get fee => this._mFee;
+
+  /// Gets the account paying the fee.
   MuxedAccount get feeAccount => this._mFeeAccount;
+
+  /// Gets the wrapped inner transaction.
   Transaction get innerTransaction => this._mInner;
 
+  /// Creates a fee bump transaction.
+  ///
+  /// Parameters:
+  /// - [_mFeeAccount] The account paying the bumped fee
+  /// - [_mFee] The total fee in stroops
+  /// - [_mInner] The inner transaction being fee-bumped
   FeeBumpTransaction(this._mFeeAccount, this._mFee, this._mInner) : super();
 
+  /// Creates a fee bump transaction from its XDR envelope representation.
+  ///
+  /// Parses the XDR envelope and extracts the inner transaction and fee bump details.
   static FeeBumpTransaction fromFeeBumpTransactionEnvelope(
       XdrFeeBumpTransactionEnvelope envelope) {
     Transaction inner = Transaction.fromV1EnvelopeXdr(envelope.tx.innerTx.v1!);
@@ -443,6 +754,7 @@ class FeeBumpTransaction extends AbstractTransaction {
     return Uint8List.fromList(xdrOutputStream.bytes);
   }
 
+  /// Converts this fee bump transaction to base64-encoded XDR format.
   String toXdrBase64() {
     XdrFeeBumpTransaction xdr = this.toXdr();
     XdrDataOutputStream xdrOutputStream = XdrDataOutputStream();
@@ -450,7 +762,9 @@ class FeeBumpTransaction extends AbstractTransaction {
     return base64Encode(xdrOutputStream.bytes);
   }
 
-  /// Generates a Fee Bump Transaction XDR object for this fee bump transaction.
+  /// Converts this fee bump transaction to its XDR representation.
+  ///
+  /// Returns the XDR object containing the fee account, fee, and inner transaction envelope.
   XdrFeeBumpTransaction toXdr() {
     XdrInt64 xdrFee = new XdrInt64(_mFee);
 
@@ -476,7 +790,9 @@ class FeeBumpTransaction extends AbstractTransaction {
     return xdr;
   }
 
-  /// Builds a new FeeBumpTransactionBuilder object.
+  /// Creates a new fee bump transaction builder for the specified inner transaction.
+  ///
+  /// Returns: [FeeBumpTransactionBuilder] instance for fluent construction.
   static FeeBumpTransactionBuilder builder(
     Transaction innerTransaction,
   ) {
@@ -484,13 +800,56 @@ class FeeBumpTransaction extends AbstractTransaction {
   }
 }
 
-/// Builds a FeeBumpTransaction object.
+/// Builder for creating fee bump transactions.
+///
+/// Provides a fluent interface for constructing [FeeBumpTransaction] instances
+/// that wrap existing transactions with higher fees.
+///
+/// Required steps:
+/// 1. Create builder with inner transaction
+/// 2. Set base fee (per operation)
+/// 3. Set fee account (who pays)
+/// 4. Build the transaction
+/// 5. Sign with fee account
+///
+/// Example:
+/// ```dart
+/// // Create inner transaction
+/// Transaction innerTx = TransactionBuilder(sourceAccount)
+///   .addOperation(paymentOp)
+///   .build();
+/// innerTx.sign(sourceKeyPair, Network.TESTNET);
+///
+/// // Build fee bump transaction
+/// FeeBumpTransaction feeBumpTx = FeeBumpTransactionBuilder(innerTx)
+///   .setBaseFee(200) // 200 stroops per operation
+///   .setFeeAccount(sponsorAccountId)
+///   .build();
+///
+/// // Sign with fee account
+/// feeBumpTx.sign(sponsorKeyPair, Network.TESTNET);
+/// ```
+///
+/// See also:
+/// - [FeeBumpTransaction] for the resulting transaction type
+/// - [TransactionBuilder] for building inner transactions
 class FeeBumpTransactionBuilder {
   late Transaction _mInner;
   int? _mBaseFee;
   MuxedAccount? _mFeeAccount;
 
-  /// Construct a new fee bump transaction builder.
+  /// Constructs a new fee bump transaction builder.
+  ///
+  /// The inner transaction will be automatically upgraded to v1 envelope
+  /// format if it's in v0 format.
+  ///
+  /// Parameters:
+  /// - [inner] The transaction to wrap with a fee bump
+  ///
+  /// Example:
+  /// ```dart
+  /// FeeBumpTransactionBuilder builder = FeeBumpTransactionBuilder(innerTx);
+  /// ```
   FeeBumpTransactionBuilder(Transaction inner) {
     if (inner.toEnvelopeXdr().discriminant ==
         XdrEnvelopeType.ENVELOPE_TYPE_TX_V0) {
@@ -507,6 +866,26 @@ class FeeBumpTransactionBuilder {
     }
   }
 
+  /// Sets the base fee per operation in stroops.
+  ///
+  /// The total fee is calculated as: baseFee * (operations + 1)
+  /// The +1 accounts for the fee bump operation itself.
+  ///
+  /// Parameters:
+  /// - [baseFee] Fee per operation in stroops (minimum 100)
+  ///
+  /// Returns: This builder for method chaining
+  ///
+  /// Throws:
+  /// - [Exception] If base fee already set
+  /// - [Exception] If base fee < MIN_BASE_FEE (100)
+  /// - [Exception] If base fee < inner transaction's base fee
+  /// - [Exception] If total fee would overflow 64-bit integer
+  ///
+  /// Example:
+  /// ```dart
+  /// builder.setBaseFee(200); // 200 stroops per operation
+  /// ```
   FeeBumpTransactionBuilder setBaseFee(int baseFee) {
     if (_mBaseFee != null) {
       throw Exception("base fee has been already set.");
@@ -538,6 +917,23 @@ class FeeBumpTransactionBuilder {
     return this;
   }
 
+  /// Sets the account that will pay the bumped fee.
+  ///
+  /// This account will be charged the fee and must sign the fee bump transaction.
+  /// Can be different from the inner transaction's source account.
+  ///
+  /// Parameters:
+  /// - [feeAccount] The account ID (G... or M... address)
+  ///
+  /// Returns: This builder for method chaining
+  ///
+  /// Throws:
+  /// - [Exception] If fee account already set
+  ///
+  /// Example:
+  /// ```dart
+  /// builder.setFeeAccount("GDJK...");
+  /// ```
   FeeBumpTransactionBuilder setFeeAccount(String feeAccount) {
     if (_mFeeAccount != null) {
       throw new Exception("fee account has been already been set.");
@@ -546,6 +942,23 @@ class FeeBumpTransactionBuilder {
     return this;
   }
 
+  /// Sets the muxed account that will pay the bumped fee.
+  ///
+  /// Alternative to [setFeeAccount] when using multiplexed accounts.
+  ///
+  /// Parameters:
+  /// - [feeAccount] The [MuxedAccount] instance
+  ///
+  /// Returns: This builder for method chaining
+  ///
+  /// Throws:
+  /// - [Exception] If fee account already set
+  ///
+  /// Example:
+  /// ```dart
+  /// MuxedAccount muxed = MuxedAccount(accountId, 123);
+  /// builder.setMuxedFeeAccount(muxed);
+  /// ```
   FeeBumpTransactionBuilder setMuxedFeeAccount(MuxedAccount feeAccount) {
     if (_mFeeAccount != null) {
       throw new Exception("fee account has been already been set.");
@@ -554,7 +967,24 @@ class FeeBumpTransactionBuilder {
     return this;
   }
 
-  /// Builds a transaction. It will increment the sequence number of the source account.
+  /// Builds the fee bump transaction.
+  ///
+  /// Creates the [FeeBumpTransaction] with all specified parameters.
+  /// Both base fee and fee account must be set before building.
+  ///
+  /// Returns: The constructed [FeeBumpTransaction]
+  ///
+  /// Throws:
+  /// - [Exception] If base fee not set
+  /// - [Exception] If fee account not set
+  ///
+  /// Example:
+  /// ```dart
+  /// FeeBumpTransaction feeBumpTx = builder
+  ///   .setBaseFee(200)
+  ///   .setFeeAccount(sponsorId)
+  ///   .build();
+  /// ```
   FeeBumpTransaction build() {
     return new FeeBumpTransaction(
         checkNotNull(_mFeeAccount,
@@ -570,7 +1000,10 @@ class TimeBounds {
   late int _mMinTime;
   late int _mMaxTime;
 
-  /// Constructor [minTime] and [maxTime] are 64bit Unix timestamps.
+  /// Creates a time bounds constraint for transaction validity.
+  ///
+  /// Parameters [minTime] and [maxTime] are 64-bit Unix timestamps defining
+  /// the time window when the transaction can be included in the ledger.
   TimeBounds(int minTime, int maxTime) {
     if (minTime < 0) {
       throw Exception("minTime cannot be negative");
@@ -611,24 +1044,25 @@ class TimeBounds {
     return timeBounds;
   }
 
+  /// Compares this instance to another for equality.
+  ///
+  /// Returns `true` if [o] is of the same type and all fields are equal, `false` otherwise.
   @override
   bool operator ==(Object o) {
     if (this == o) {
       return true;
     }
 
-    if (o == null || !(o is TimeBounds)) {
+    if (!(o is TimeBounds)) {
       return false;
     }
 
-    TimeBounds that = o as TimeBounds;
-
-    if (_mMinTime != that.minTime) return false;
-    return _mMaxTime == that.maxTime;
+    if (_mMinTime != o.minTime) return false;
+    return _mMaxTime == o.maxTime;
   }
 }
 
-/// LedgerBounds are Preconditions of a transaction per <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0021.md#specification">CAP-21<a/>
+/// LedgerBounds are Preconditions of a transaction per [CAP-21](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0021.md#specification)
 class LedgerBounds {
   int _minLedger;
   int _maxLedger;
@@ -663,6 +1097,9 @@ class LedgerBounds {
     return XdrLedgerBounds(minLedger, maxLedger);
   }
 
+  /// Compares this instance to another for equality.
+  ///
+  /// Returns `true` if [o] is of the same type and all fields are equal, `false` otherwise.
   @override
   bool operator ==(Object o) {
     if (this == o) {
@@ -680,31 +1117,117 @@ class LedgerBounds {
   }
 }
 
+/// Transaction preconditions for advanced transaction control.
+///
+/// Introduced in CAP-21, preconditions allow transactions to specify additional
+/// validity constraints beyond the basic sequence number. This enables:
+/// - Time-based transaction validity windows
+/// - Ledger-based transaction validity windows
+/// - Minimum sequence number requirements
+/// - Sequence age and gap requirements
+/// - Additional required signers
+///
+/// Precondition types:
+/// - [timeBounds]: Time range for transaction validity
+/// - [ledgerBounds]: Ledger range for transaction validity
+/// - [minSeqNumber]: Minimum source account sequence number
+/// - [minSeqAge]: Minimum age of source account sequence number (seconds)
+/// - [minSeqLedgerGap]: Minimum ledger gap since sequence number changed
+/// - [extraSigners]: Additional required signers (up to 2)
+///
+/// Use cases:
+/// - Scheduled transactions with time windows
+/// - Smart contract interactions with timing requirements
+/// - Multi-signature workflows with specific signer requirements
+/// - Transaction batching with sequence guarantees
+///
+/// Protocol specification:
+/// - [CAP-21](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0021.md)
+///
+/// Example:
+/// ```dart
+/// // Time-bounded transaction (valid for 5 minutes)
+/// TransactionPreconditions preconditions = TransactionPreconditions();
+/// preconditions.timeBounds = TimeBounds(
+///   DateTime.now(),
+///   DateTime.now().add(Duration(minutes: 5))
+/// );
+///
+/// // Ledger-bounded transaction
+/// preconditions.ledgerBounds = LedgerBounds(1000, 1100);
+///
+/// // Require minimum sequence number
+/// preconditions.minSeqNumber = BigInt.from(123456);
+///
+/// // Require sequence age of at least 1 hour
+/// preconditions.minSeqAge = 3600;
+///
+/// // Require ledger gap of at least 10 ledgers
+/// preconditions.minSeqLedgerGap = 10;
+///
+/// // Build transaction with preconditions
+/// Transaction tx = TransactionBuilder(sourceAccount)
+///   .addOperation(operation)
+///   .setPreconditions(preconditions)
+///   .build();
+/// ```
+///
+/// See also:
+/// - [TimeBounds] for time-based constraints
+/// - [LedgerBounds] for ledger-based constraints
+/// - [TransactionBuilder] for building transactions with preconditions
 class TransactionPreconditions {
+  /// Maximum number of extra signers that can be required.
   static const MAX_EXTRA_SIGNERS_COUNT = 2;
+
+  /// Value indicating infinite timeout (no time bounds).
   static const TIMEOUT_INFINITE = 0;
 
   TimeBounds? _timeBounds;
   LedgerBounds? _ledgerBounds;
-  int? _minSeqNumber;
+  BigInt? _minSeqNumber;
   int? _minSeqAge;
   int? _minSeqLedgerGap;
   List<XdrSignerKey>? _extraSigners;
 
+  /// Gets the time bounds for transaction validity.
+  ///
+  /// Returns: [TimeBounds] or null if not set
   TimeBounds? get timeBounds => _timeBounds;
+
+  /// Gets the ledger bounds for transaction validity.
+  ///
+  /// Returns: [LedgerBounds] or null if not set
   LedgerBounds? get ledgerBounds => _ledgerBounds;
-  int? get minSeqNumber => _minSeqNumber;
+
+  /// Gets the minimum sequence number required for the source account.
+  ///
+  /// Returns: Minimum sequence number or null if not set
+  BigInt? get minSeqNumber => _minSeqNumber;
+
+  /// Gets the minimum age in seconds for the source account's sequence number.
+  ///
+  /// Returns: Minimum age in seconds or null if not set
   int? get minSeqAge => _minSeqAge;
+
+  /// Gets the minimum ledger gap since the sequence number last changed.
+  ///
+  /// Returns: Minimum ledger gap or null if not set
   int? get minSeqLedgerGap => _minSeqLedgerGap;
+
+  /// Gets the list of additional required signers.
+  ///
+  /// Returns: List of signer keys (max 2) or null if not set
   List<XdrSignerKey>? get extraSigners => _extraSigners;
 
   set timeBounds(TimeBounds? value) => _timeBounds = value;
   set ledgerBounds(LedgerBounds? value) => _ledgerBounds = value;
-  set minSeqNumber(int? value) => _minSeqNumber = value;
+  set minSeqNumber(BigInt? value) => _minSeqNumber = value;
   set minSeqAge(int? value) => _minSeqAge = value;
   set minSeqLedgerGap(int? value) => _minSeqLedgerGap = value;
   set extraSigners(List<XdrSignerKey>? value) => _extraSigners = value;
 
+  /// Creates transaction preconditions from their XDR representation.
   static TransactionPreconditions fromXdr(XdrPreconditions xdr) {
     TransactionPreconditions result = TransactionPreconditions();
     if (xdr.discriminant.value == XdrPreconditionType.V2.value) {
@@ -715,7 +1238,7 @@ class TransactionPreconditions {
         result.ledgerBounds = LedgerBounds.fromXdr(xdr.v2!.ledgerBounds!);
       }
       if (xdr.v2!.sequenceNumber != null) {
-        result.minSeqNumber = xdr.v2!.sequenceNumber!.uint64;
+        result.minSeqNumber = xdr.v2!.sequenceNumber!.bigInt;
       }
       result.minSeqAge = xdr.v2!.minSeqAge.uint64;
       result.minSeqLedgerGap = xdr.v2!.minSeqLedgerGap.uint32;
@@ -732,14 +1255,18 @@ class TransactionPreconditions {
     return result;
   }
 
+  /// Checks if this instance requires V2 preconditions format.
+  ///
+  /// Returns true if any V2-specific fields are set (ledger bounds, sequence constraints, extra signers).
   bool hasV2() {
     return _ledgerBounds != null ||
         (_minSeqLedgerGap != null && _minSeqLedgerGap! > 0) ||
         (_minSeqAge != null && _minSeqAge! > 0) ||
-        (_minSeqNumber != null && _minSeqNumber! > 0) ||
+        (_minSeqNumber != null && _minSeqNumber! > BigInt.zero) ||
         (_extraSigners != null && _extraSigners!.length > 0);
   }
 
+  /// Converts these preconditions to their XDR representation.
   XdrPreconditions toXdr() {
     XdrPreconditionType type = XdrPreconditionType.NONE;
     if (hasV2()) {
@@ -769,7 +1296,7 @@ class TransactionPreconditions {
       XdrPreconditionsV2 v2 = XdrPreconditionsV2(sa, sl, es);
 
       if (_minSeqNumber != null) {
-        XdrUint64 sn = XdrUint64(_minSeqNumber!);
+        XdrBigInt64 sn = XdrBigInt64(_minSeqNumber!);
         v2.sequenceNumber = sn;
       }
 

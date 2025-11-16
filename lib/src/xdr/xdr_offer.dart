@@ -96,14 +96,15 @@ class XdrOfferEntry {
 }
 
 class XdrOfferEntryExt {
-  XdrOfferEntryExt();
-  int? _v;
-  int? get discriminant => this._v;
-  set discriminant(int? value) => this._v = value;
+  int _v;
+  int get discriminant => this._v;
+  set discriminant(int value) => this._v = value;
+
+  XdrOfferEntryExt(this._v);
 
   static void encode(
       XdrDataOutputStream stream, XdrOfferEntryExt encodedOfferEntryExt) {
-    stream.writeInt(encodedOfferEntryExt.discriminant!);
+    stream.writeInt(encodedOfferEntryExt.discriminant);
     switch (encodedOfferEntryExt.discriminant) {
       case 0:
         break;
@@ -111,9 +112,7 @@ class XdrOfferEntryExt {
   }
 
   static XdrOfferEntryExt decode(XdrDataInputStream stream) {
-    XdrOfferEntryExt decodedOfferEntryExt = XdrOfferEntryExt();
-    int discriminant = stream.readInt();
-    decodedOfferEntryExt.discriminant = discriminant;
+    XdrOfferEntryExt decodedOfferEntryExt = XdrOfferEntryExt(stream.readInt());
     switch (decodedOfferEntryExt.discriminant) {
       case 0:
         break;
@@ -153,139 +152,142 @@ class XdrManageOfferEffect {
 }
 
 class XdrCreatePassiveSellOfferOp {
-  XdrCreatePassiveSellOfferOp();
-  XdrAsset? _selling;
-  XdrAsset? get selling => this._selling;
-  set selling(XdrAsset? value) => this._selling = value;
+  XdrCreatePassiveSellOfferOp(
+      this._selling, this._buying, this._amount, this._price);
 
-  XdrAsset? _buying;
-  XdrAsset? get buying => this._buying;
-  set buying(XdrAsset? value) => this._buying = value;
+  XdrAsset _selling;
+  XdrAsset get selling => this._selling;
+  set selling(XdrAsset value) => this._selling = value;
 
-  XdrInt64? _amount;
-  XdrInt64? get amount => this._amount;
-  set amount(XdrInt64? value) => this._amount = value;
+  XdrAsset _buying;
+  XdrAsset get buying => this._buying;
+  set buying(XdrAsset value) => this._buying = value;
 
-  XdrPrice? _price;
-  XdrPrice? get price => this._price;
-  set price(XdrPrice? value) => this._price = value;
+  XdrBigInt64 _amount;
+  XdrBigInt64 get amount => this._amount;
+  set amount(XdrBigInt64 value) => this._amount = value;
+
+  XdrPrice _price;
+  XdrPrice get price => this._price;
+  set price(XdrPrice value) => this._price = value;
 
   static void encode(XdrDataOutputStream stream,
       XdrCreatePassiveSellOfferOp encodedCreatePassiveOfferOp) {
-    XdrAsset.encode(stream, encodedCreatePassiveOfferOp.selling!);
-    XdrAsset.encode(stream, encodedCreatePassiveOfferOp.buying!);
-    XdrInt64.encode(stream, encodedCreatePassiveOfferOp.amount);
-    XdrPrice.encode(stream, encodedCreatePassiveOfferOp.price!);
+    XdrAsset.encode(stream, encodedCreatePassiveOfferOp.selling);
+    XdrAsset.encode(stream, encodedCreatePassiveOfferOp.buying);
+    XdrBigInt64.encode(stream, encodedCreatePassiveOfferOp.amount);
+    XdrPrice.encode(stream, encodedCreatePassiveOfferOp.price);
   }
 
   static XdrCreatePassiveSellOfferOp decode(XdrDataInputStream stream) {
-    XdrCreatePassiveSellOfferOp decodedCreatePassiveOfferOp =
-        XdrCreatePassiveSellOfferOp();
-    decodedCreatePassiveOfferOp.selling = XdrAsset.decode(stream);
-    decodedCreatePassiveOfferOp.buying = XdrAsset.decode(stream);
-    decodedCreatePassiveOfferOp.amount = XdrInt64.decode(stream);
-    decodedCreatePassiveOfferOp.price = XdrPrice.decode(stream);
-    return decodedCreatePassiveOfferOp;
+    return XdrCreatePassiveSellOfferOp(
+        XdrAsset.decode(stream),
+        XdrAsset.decode(stream),
+        XdrBigInt64.decode(stream),
+        XdrPrice.decode(stream));
   }
 }
 
 class XdrManageBuyOfferOp {
-  XdrManageBuyOfferOp();
-  XdrAsset? _selling;
-  XdrAsset? get selling => this._selling;
-  set selling(XdrAsset? value) => this._selling = value;
+  XdrAsset _selling;
+  XdrAsset get selling => this._selling;
+  set selling(XdrAsset value) => this._selling = value;
 
-  XdrAsset? _buying;
-  XdrAsset? get buying => this._buying;
-  set buying(XdrAsset? value) => this._buying = value;
+  XdrAsset _buying;
+  XdrAsset get buying => this._buying;
+  set buying(XdrAsset value) => this._buying = value;
 
-  XdrInt64? _amount;
-  XdrInt64? get amount => this._amount;
-  set amount(XdrInt64? value) => this._amount = value;
+  XdrBigInt64 _amount;
+  XdrBigInt64 get amount => this._amount;
+  set amount(XdrBigInt64 value) => this._amount = value;
 
-  XdrPrice? _price;
-  XdrPrice? get price => this._price;
-  set price(XdrPrice? value) => this._price = value;
+  XdrPrice _price;
+  XdrPrice get price => this._price;
+  set price(XdrPrice value) => this._price = value;
 
-  XdrUint64? _offerID;
-  XdrUint64? get offerID => this._offerID;
-  set offerID(XdrUint64? value) => this._offerID = value;
+  XdrUint64 _offerID;
+  XdrUint64 get offerID => this._offerID;
+  set offerID(XdrUint64 value) => this._offerID = value;
 
   static void encode(
       XdrDataOutputStream stream, XdrManageBuyOfferOp encodedManageOfferOp) {
-    XdrAsset.encode(stream, encodedManageOfferOp.selling!);
-    XdrAsset.encode(stream, encodedManageOfferOp.buying!);
-    XdrInt64.encode(stream, encodedManageOfferOp.amount);
-    XdrPrice.encode(stream, encodedManageOfferOp.price!);
-    XdrUint64.encode(stream, encodedManageOfferOp.offerID!);
+    XdrAsset.encode(stream, encodedManageOfferOp.selling);
+    XdrAsset.encode(stream, encodedManageOfferOp.buying);
+    XdrBigInt64.encode(stream, encodedManageOfferOp.amount);
+    XdrPrice.encode(stream, encodedManageOfferOp.price);
+    XdrUint64.encode(stream, encodedManageOfferOp.offerID);
   }
 
   static XdrManageBuyOfferOp decode(XdrDataInputStream stream) {
-    XdrManageBuyOfferOp decodedManageOfferOp = XdrManageBuyOfferOp();
-    decodedManageOfferOp.selling = XdrAsset.decode(stream);
-    decodedManageOfferOp.buying = XdrAsset.decode(stream);
-    decodedManageOfferOp.amount = XdrInt64.decode(stream);
-    decodedManageOfferOp.price = XdrPrice.decode(stream);
-    decodedManageOfferOp.offerID = XdrUint64.decode(stream);
-    return decodedManageOfferOp;
+    return XdrManageBuyOfferOp(
+        XdrAsset.decode(stream),
+        XdrAsset.decode(stream),
+        XdrBigInt64.decode(stream),
+        XdrPrice.decode(stream),
+        XdrUint64.decode(stream));
   }
+
+  XdrManageBuyOfferOp(
+      this._selling, this._buying, this._amount, this._price, this._offerID);
 }
 
 class XdrManageSellOfferOp {
-  XdrManageSellOfferOp();
-  XdrAsset? _selling;
-  XdrAsset? get selling => this._selling;
-  set selling(XdrAsset? value) => this._selling = value;
+  XdrAsset _selling;
+  XdrAsset get selling => this._selling;
+  set selling(XdrAsset value) => this._selling = value;
 
-  XdrAsset? _buying;
-  XdrAsset? get buying => this._buying;
-  set buying(XdrAsset? value) => this._buying = value;
+  XdrAsset _buying;
+  XdrAsset get buying => this._buying;
+  set buying(XdrAsset value) => this._buying = value;
 
-  XdrInt64? _amount;
-  XdrInt64? get amount => this._amount;
-  set amount(XdrInt64? value) => this._amount = value;
+  XdrBigInt64 _amount;
+  XdrBigInt64 get amount => this._amount;
+  set amount(XdrBigInt64 value) => this._amount = value;
 
-  XdrPrice? _price;
-  XdrPrice? get price => this._price;
-  set price(XdrPrice? value) => this._price = value;
+  XdrPrice _price;
+  XdrPrice get price => this._price;
+  set price(XdrPrice value) => this._price = value;
 
-  XdrUint64? _offerID;
-  XdrUint64? get offerID => this._offerID;
-  set offerID(XdrUint64? value) => this._offerID = value;
+  XdrUint64 _offerID;
+  XdrUint64 get offerID => this._offerID;
+  set offerID(XdrUint64 value) => this._offerID = value;
 
   static void encode(
       XdrDataOutputStream stream, XdrManageSellOfferOp encodedManageOfferOp) {
-    XdrAsset.encode(stream, encodedManageOfferOp.selling!);
-    XdrAsset.encode(stream, encodedManageOfferOp.buying!);
-    XdrInt64.encode(stream, encodedManageOfferOp.amount);
-    XdrPrice.encode(stream, encodedManageOfferOp.price!);
-    XdrUint64.encode(stream, encodedManageOfferOp.offerID!);
+    XdrAsset.encode(stream, encodedManageOfferOp.selling);
+    XdrAsset.encode(stream, encodedManageOfferOp.buying);
+    XdrBigInt64.encode(stream, encodedManageOfferOp.amount);
+    XdrPrice.encode(stream, encodedManageOfferOp.price);
+    XdrUint64.encode(stream, encodedManageOfferOp.offerID);
   }
 
   static XdrManageSellOfferOp decode(XdrDataInputStream stream) {
-    XdrManageSellOfferOp decodedManageOfferOp = XdrManageSellOfferOp();
-    decodedManageOfferOp.selling = XdrAsset.decode(stream);
-    decodedManageOfferOp.buying = XdrAsset.decode(stream);
-    decodedManageOfferOp.amount = XdrInt64.decode(stream);
-    decodedManageOfferOp.price = XdrPrice.decode(stream);
-    decodedManageOfferOp.offerID = XdrUint64.decode(stream);
-    return decodedManageOfferOp;
+    return XdrManageSellOfferOp(
+        XdrAsset.decode(stream),
+        XdrAsset.decode(stream),
+        XdrBigInt64.decode(stream),
+        XdrPrice.decode(stream),
+        XdrUint64.decode(stream));
   }
+
+  XdrManageSellOfferOp(
+      this._selling, this._buying, this._amount, this._price, this._offerID);
 }
 
 class XdrManageOfferResult {
-  XdrManageOfferResult();
-  XdrManageOfferResultCode? _code;
-  XdrManageOfferResultCode? get discriminant => this._code;
-  set discriminant(XdrManageOfferResultCode? value) => this._code = value;
+  XdrManageOfferResultCode _code;
+  XdrManageOfferResultCode get discriminant => this._code;
+  set discriminant(XdrManageOfferResultCode value) => this._code = value;
 
   XdrManageOfferSuccessResult? _success;
   XdrManageOfferSuccessResult? get success => this._success;
   set success(XdrManageOfferSuccessResult? value) => this._success = value;
 
+  XdrManageOfferResult(this._code, this._success);
+
   static void encode(XdrDataOutputStream stream,
       XdrManageOfferResult encodedManageOfferResult) {
-    stream.writeInt(encodedManageOfferResult.discriminant!.value);
+    stream.writeInt(encodedManageOfferResult.discriminant.value);
     switch (encodedManageOfferResult.discriminant) {
       case XdrManageOfferResultCode.MANAGE_OFFER_SUCCESS:
         XdrManageOfferSuccessResult.encode(
@@ -297,10 +299,8 @@ class XdrManageOfferResult {
   }
 
   static XdrManageOfferResult decode(XdrDataInputStream stream) {
-    XdrManageOfferResult decodedManageOfferResult = XdrManageOfferResult();
-    XdrManageOfferResultCode discriminant =
-        XdrManageOfferResultCode.decode(stream);
-    decodedManageOfferResult.discriminant = discriminant;
+    XdrManageOfferResult decodedManageOfferResult =
+        XdrManageOfferResult(XdrManageOfferResultCode.decode(stream), null);
     switch (decodedManageOfferResult.discriminant) {
       case XdrManageOfferResultCode.MANAGE_OFFER_SUCCESS:
         decodedManageOfferResult.success =
@@ -314,58 +314,54 @@ class XdrManageOfferResult {
 }
 
 class XdrManageOfferSuccessResult {
-  XdrManageOfferSuccessResult();
-  List<XdrClaimAtom?>? _offersClaimed;
-  List<XdrClaimAtom?>? get offersClaimed => this._offersClaimed;
-  set offersClaimed(List<XdrClaimAtom?>? value) => this._offersClaimed = value;
+  List<XdrClaimAtom> _offersClaimed;
+  List<XdrClaimAtom> get offersClaimed => this._offersClaimed;
+  set offersClaimed(List<XdrClaimAtom> value) => this._offersClaimed = value;
 
-  XdrManageOfferSuccessResultOffer? _offer;
-  XdrManageOfferSuccessResultOffer? get offer => this._offer;
-  set offer(XdrManageOfferSuccessResultOffer? value) => this._offer = value;
+  XdrManageOfferSuccessResultOffer _offer;
+  XdrManageOfferSuccessResultOffer get offer => this._offer;
+  set offer(XdrManageOfferSuccessResultOffer value) => this._offer = value;
+
+  XdrManageOfferSuccessResult(this._offersClaimed, this._offer);
 
   static void encode(XdrDataOutputStream stream,
       XdrManageOfferSuccessResult encodedManageOfferSuccessResult) {
-    int offersClaimedsize =
-        encodedManageOfferSuccessResult.offersClaimed!.length;
-    stream.writeInt(offersClaimedsize);
-    for (int i = 0; i < offersClaimedsize; i++) {
+    int offersClaimedSize =
+        encodedManageOfferSuccessResult.offersClaimed.length;
+    stream.writeInt(offersClaimedSize);
+    for (int i = 0; i < offersClaimedSize; i++) {
       XdrClaimAtom.encode(
-          stream, encodedManageOfferSuccessResult.offersClaimed![i]!);
+          stream, encodedManageOfferSuccessResult.offersClaimed[i]);
     }
     XdrManageOfferSuccessResultOffer.encode(
-        stream, encodedManageOfferSuccessResult.offer!);
+        stream, encodedManageOfferSuccessResult.offer);
   }
 
   static XdrManageOfferSuccessResult decode(XdrDataInputStream stream) {
-    XdrManageOfferSuccessResult decodedManageOfferSuccessResult =
-        XdrManageOfferSuccessResult();
-    int offersClaimedsize = stream.readInt();
-    // decodedManageOfferSuccessResult.offersClaimed = List<XdrClaimOfferAtom>(offersClaimedsize);
-    decodedManageOfferSuccessResult.offersClaimed = []..length =
-        offersClaimedsize;
-    for (int i = 0; i < offersClaimedsize; i++) {
-      decodedManageOfferSuccessResult.offersClaimed![i] =
-          XdrClaimAtom.decode(stream);
+    int offersClaimedSize = stream.readInt();
+    var offersClaimed = List<XdrClaimAtom>.empty(growable: true);
+    for (int i = 0; i < offersClaimedSize; i++) {
+      offersClaimed.add(XdrClaimAtom.decode(stream));
     }
-    decodedManageOfferSuccessResult.offer =
-        XdrManageOfferSuccessResultOffer.decode(stream);
-    return decodedManageOfferSuccessResult;
+    var offer = XdrManageOfferSuccessResultOffer.decode(stream);
+    return XdrManageOfferSuccessResult(offersClaimed, offer);
   }
 }
 
 class XdrManageOfferSuccessResultOffer {
-  XdrManageOfferSuccessResultOffer();
-  XdrManageOfferEffect? _effect;
-  XdrManageOfferEffect? get discriminant => this._effect;
-  set discriminant(XdrManageOfferEffect? value) => this._effect = value;
+  XdrManageOfferEffect _effect;
+  XdrManageOfferEffect get discriminant => this._effect;
+  set discriminant(XdrManageOfferEffect value) => this._effect = value;
 
   XdrOfferEntry? _offer;
   XdrOfferEntry? get offer => this._offer;
   set offer(XdrOfferEntry? value) => this._offer = value;
 
+  XdrManageOfferSuccessResultOffer(this._effect, this._offer);
+
   static void encode(XdrDataOutputStream stream,
       XdrManageOfferSuccessResultOffer encodedManageOfferSuccessResultOffer) {
-    stream.writeInt(encodedManageOfferSuccessResultOffer.discriminant!.value);
+    stream.writeInt(encodedManageOfferSuccessResultOffer.discriminant.value);
     switch (encodedManageOfferSuccessResultOffer.discriminant) {
       case XdrManageOfferEffect.MANAGE_OFFER_CREATED:
       case XdrManageOfferEffect.MANAGE_OFFER_UPDATED:
@@ -379,9 +375,9 @@ class XdrManageOfferSuccessResultOffer {
 
   static XdrManageOfferSuccessResultOffer decode(XdrDataInputStream stream) {
     XdrManageOfferSuccessResultOffer decodedManageOfferSuccessResultOffer =
-        XdrManageOfferSuccessResultOffer();
-    XdrManageOfferEffect discriminant = XdrManageOfferEffect.decode(stream);
-    decodedManageOfferSuccessResultOffer.discriminant = discriminant;
+        XdrManageOfferSuccessResultOffer(
+            XdrManageOfferEffect.decode(stream), null);
+
     switch (decodedManageOfferSuccessResultOffer.discriminant) {
       case XdrManageOfferEffect.MANAGE_OFFER_CREATED:
       case XdrManageOfferEffect.MANAGE_OFFER_UPDATED:

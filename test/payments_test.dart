@@ -6,12 +6,19 @@ import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart';
 import 'tests_util.dart';
 
 void main() {
-  StellarSDK sdk = StellarSDK.TESTNET;
+  String testOn = 'testnet'; //'futurenet';
+  StellarSDK sdk =
+      testOn == 'testnet' ? StellarSDK.TESTNET : StellarSDK.FUTURENET;
+  Network network = testOn == 'testnet' ? Network.TESTNET : Network.FUTURENET;
 
   test('send native payment', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -22,7 +29,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountCId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -34,7 +41,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountCId, Asset.NATIVE, "100").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -53,7 +60,7 @@ void main() {
         .forAccount(accountCId)
         .order(RequestBuilderOrder.DESC)
         .execute();
-    for (OperationResponse? payment in payments.records!) {
+    for (OperationResponse payment in payments.records) {
       if (payment is PaymentOperationResponse) {
         assert(payment.sourceAccount == accountAId);
         found = true;
@@ -61,12 +68,22 @@ void main() {
       }
     }
     assert(found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('send native payment with preconditions', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -77,18 +94,18 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountCId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
-    int testSeqNr = accountA.sequenceNumber;
+    BigInt testSeqNr = accountA.sequenceNumber;
 
     TransactionPreconditions precond = TransactionPreconditions();
-    precond.timeBounds = new TimeBounds(1652110741, 1752110741);
-    precond.ledgerBounds = new LedgerBounds(1, 4173594);
-    await Future.delayed(const Duration(seconds: 6), (){});
+    precond.timeBounds = new TimeBounds(1652110741, 1846805141);
+    precond.ledgerBounds = new LedgerBounds(1, 18779025);
+    await Future.delayed(const Duration(seconds: 6), () {});
     precond.minSeqAge = 1;
     precond.minSeqLedgerGap = 1;
     precond.minSeqNumber = testSeqNr;
@@ -100,7 +117,7 @@ void main() {
         .addPreconditions(precond)
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -113,9 +130,9 @@ void main() {
     assert(trx.preconditions != null);
     TransactionPreconditionsResponse conds = trx.preconditions!;
     assert(conds.timeBounds!.minTime == "1652110741");
-    assert(conds.timeBounds!.maxTime == "1752110741");
+    assert(conds.timeBounds!.maxTime == "1846805141");
     assert(conds.ledgerBounds!.minLedger == 1);
-    assert(conds.ledgerBounds!.maxLedger == 4173594);
+    assert(conds.ledgerBounds!.maxLedger == 18779025);
     assert(conds.minAccountSequence == testSeqNr.toString());
     assert(conds.minAccountSequenceAge == "1");
     assert(conds.minAccountSequenceLedgerGap == 1);
@@ -137,7 +154,7 @@ void main() {
         .forAccount(accountCId)
         .order(RequestBuilderOrder.DESC)
         .execute();
-    for (OperationResponse? payment in payments.records!) {
+    for (OperationResponse payment in payments.records) {
       if (payment is PaymentOperationResponse) {
         assert(payment.sourceAccount == accountAId);
         found = true;
@@ -145,13 +162,23 @@ void main() {
       }
     }
     assert(found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('send native payment - muxed source and muxed destination account',
       () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -162,7 +189,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountCId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -180,7 +207,7 @@ void main() {
     accountA.muxedAccountMed25519Id = 89829382193812;
     transaction =
         TransactionBuilder(accountA).addOperation(paymentOperation).build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -200,7 +227,7 @@ void main() {
         .forAccount(accountCId)
         .order(RequestBuilderOrder.DESC)
         .execute();
-    for (OperationResponse? payment in payments.records!) {
+    for (OperationResponse payment in payments.records) {
       if (payment is PaymentOperationResponse) {
         assert(payment.sourceAccount == accountAId);
         found = true;
@@ -214,18 +241,28 @@ void main() {
         .forAccount(accountCId)
         .order(RequestBuilderOrder.DESC)
         .execute();
-    for (TransactionResponse? transaction in transactions.records!) {
-      if (transaction!.hash == transactionHash) {
+    for (TransactionResponse transaction in transactions.records) {
+      if (transaction.hash == transactionHash) {
         found = true;
       }
     }
     assert(found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('send native payment with max operation fee', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -237,7 +274,7 @@ void main() {
         .setMaxOperationFee(300)
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -249,7 +286,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountCId, Asset.NATIVE, "100").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -267,7 +304,11 @@ void main() {
   test('send non native payment', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -280,7 +321,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountCId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -292,7 +333,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountBId, "10").build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -308,7 +349,7 @@ void main() {
     transaction =
         TransactionBuilder(accountC).addOperation(chOp.build()).build();
 
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -318,7 +359,7 @@ void main() {
     transaction =
         TransactionBuilder(accountB).addOperation(chOp.build()).build();
 
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -328,7 +369,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountCId, iomAsset, "100").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -351,7 +392,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountBId, iomAsset, "50.09").build())
         .build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -368,12 +409,22 @@ void main() {
       }
     }
     assert(found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('send non native payment with muxed accounts', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -391,7 +442,7 @@ void main() {
             .build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -406,7 +457,7 @@ void main() {
             .build())
         .build();
 
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -424,7 +475,7 @@ void main() {
     transaction =
         TransactionBuilder(accountC).addOperation(chOp.build()).build();
 
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -438,7 +489,7 @@ void main() {
     transaction =
         TransactionBuilder(accountB).addOperation(chOp.build()).build();
 
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -454,7 +505,7 @@ void main() {
     // send 100 IOM non native payment from A to C
     transaction =
         TransactionBuilder(accountA).addOperation(paymentOperation).build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -480,7 +531,7 @@ void main() {
     // send 50.09 IOM non native payment from C to B
     transaction =
         TransactionBuilder(accountC).addOperation(paymentOperation).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -503,7 +554,11 @@ void main() {
   test('path payment strict send and strict receive', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -522,7 +577,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountDId, "10").build())
         .addOperation(CreateAccountOperationBuilder(accountEId, "10").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -546,7 +601,7 @@ void main() {
 
     transaction =
         TransactionBuilder(accountC).addOperation(ctIOMOp.build()).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -556,7 +611,7 @@ void main() {
         .addOperation(ctIOMOp.build())
         .addOperation(ctECOOp.build())
         .build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -566,7 +621,7 @@ void main() {
         .addOperation(ctECOOp.build())
         .addOperation(ctMOONOp.build())
         .build();
-    transaction.sign(keyPairD, Network.TESTNET);
+    transaction.sign(keyPairD, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -574,7 +629,7 @@ void main() {
 
     transaction =
         TransactionBuilder(accountE).addOperation(ctMOONOp.build()).build();
-    transaction.sign(keyPairE, Network.TESTNET);
+    transaction.sign(keyPairE, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -590,7 +645,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountDId, moonAsset, "100").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -601,7 +656,7 @@ void main() {
             .build();
     transaction =
         TransactionBuilder(accountB).addOperation(sellOfferOp).build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -612,7 +667,7 @@ void main() {
             .build();
     transaction =
         TransactionBuilder(accountD).addOperation(sellOfferOp).build();
-    transaction.sign(keyPairD, Network.TESTNET);
+    transaction.sign(keyPairD, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -639,9 +694,9 @@ void main() {
         .sourceAmount("10")
         .destinationAccount(accountEId)
         .execute();
-    assert(strictSendPaths.records!.length > 0);
+    assert(strictSendPaths.records.isNotEmpty);
 
-    PathResponse pathResponse = strictSendPaths.records!.first;
+    PathResponse pathResponse = strictSendPaths.records.first;
     assert(double.parse(pathResponse.destinationAmount) == 40);
     assert(pathResponse.destinationAssetType == "credit_alphanum4");
     assert(pathResponse.destinationAssetCode == "MOON");
@@ -661,9 +716,9 @@ void main() {
         .sourceAmount("10")
         .destinationAssets(destinationAssets)
         .execute();
-    assert(strictSendPaths.records!.length > 0);
+    assert(strictSendPaths.records.isNotEmpty);
 
-    pathResponse = strictSendPaths.records!.first;
+    pathResponse = strictSendPaths.records.first;
     assert(double.parse(pathResponse.destinationAmount) == 40);
     assert(pathResponse.destinationAssetType == "credit_alphanum4");
     assert(pathResponse.destinationAssetCode == "MOON");
@@ -686,7 +741,7 @@ void main() {
             .setPath(path)
             .build();
     transaction = TransactionBuilder(accountC).addOperation(strictSend).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
@@ -722,9 +777,9 @@ void main() {
         .destinationAmount("8")
         .sourceAssets(sourceAssets)
         .execute();
-    assert(strictReceivePaths.records!.length > 0);
+    assert(strictReceivePaths.records.isNotEmpty);
 
-    pathResponse = strictReceivePaths.records!.first;
+    pathResponse = strictReceivePaths.records.first;
     assert(double.parse(pathResponse.destinationAmount) == 8);
     assert(pathResponse.destinationAssetType == "credit_alphanum4");
     assert(pathResponse.destinationAssetCode == "MOON");
@@ -744,9 +799,9 @@ void main() {
         .destinationAmount("8")
         .sourceAccount(accountCId)
         .execute();
-    assert(strictReceivePaths.records!.length > 0);
+    assert(strictReceivePaths.records.isNotEmpty);
 
-    pathResponse = strictReceivePaths.records!.first;
+    pathResponse = strictReceivePaths.records.first;
     assert(double.parse(pathResponse.destinationAmount) == 8);
     assert(pathResponse.destinationAssetType == "credit_alphanum4");
     assert(pathResponse.destinationAssetCode == "MOON");
@@ -770,7 +825,7 @@ void main() {
             .build();
     transaction =
         TransactionBuilder(accountC).addOperation(strictReceive).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
@@ -786,13 +841,35 @@ void main() {
       }
     }
     assert(found);
+
+    // test operation & effects responses can be parsed
+    var operationsPage = await sdk.operations.forAccount(accountAId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountBId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountCId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    operationsPage = await sdk.operations.forAccount(accountDId).execute();
+    assert(operationsPage.records.isNotEmpty);
+    var effectsPage = await sdk.effects.forAccount(accountAId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountBId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountCId).execute();
+    assert(effectsPage.records.isNotEmpty);
+    effectsPage = await sdk.effects.forAccount(accountDId).execute();
+    assert(effectsPage.records.isNotEmpty);
   });
 
   test('path payment strict send and strict receive - muxed accounts',
       () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -819,7 +896,7 @@ void main() {
             .setMuxedSourceAccount(muxedAAccount)
             .build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -839,7 +916,7 @@ void main() {
 
     transaction =
         TransactionBuilder(accountC).addOperation(ctIOMOp.build()).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -849,7 +926,7 @@ void main() {
         .addOperation(ctIOMOp.build())
         .addOperation(ctECOOp.build())
         .build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -857,7 +934,7 @@ void main() {
 
     transaction =
         TransactionBuilder(accountD).addOperation(ctECOOp.build()).build();
-    transaction.sign(keyPairD, Network.TESTNET);
+    transaction.sign(keyPairD, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -877,7 +954,7 @@ void main() {
                 muxedDAccount, ecoAsset, "100")
             .build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -889,7 +966,7 @@ void main() {
             .build();
     transaction =
         TransactionBuilder(accountB).addOperation(sellOfferOp).build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
 
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
@@ -901,7 +978,7 @@ void main() {
             .setMuxedSourceAccount(muxedCAccount)
             .build();
     transaction = TransactionBuilder(accountC).addOperation(strictSend).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
@@ -926,7 +1003,7 @@ void main() {
             .build();
     transaction =
         TransactionBuilder(accountC).addOperation(strictReceive).build();
-    transaction.sign(keyPairC, Network.TESTNET);
+    transaction.sign(keyPairC, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     print(response.hash);
@@ -947,7 +1024,11 @@ void main() {
   test('get payments for account, transaction, ledger', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -963,7 +1044,7 @@ void main() {
         .addOperation(CreateAccountOperationBuilder(accountBId, "10").build())
         .addOperation(CreateAccountOperationBuilder(accountDId, "10").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -978,7 +1059,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountDId, Asset.NATIVE, "10").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
     TestUtils.resultDeAndEncodingTest(transaction, response);
@@ -987,21 +1068,21 @@ void main() {
         .forAccount(accountAId)
         .order(RequestBuilderOrder.DESC)
         .execute();
-    assert(payments.records!.length > 6);
+    assert(payments.records.length > 6);
 
     String? createAccTransactionHash;
     String? paymentTransactionHash;
-    for (OperationResponse? response in payments.records!) {
+    for (OperationResponse? response in payments.records) {
       if (response is PaymentOperationResponse &&
           paymentTransactionHash == null) {
         PaymentOperationResponse por = response;
-        if (por.transactionSuccessful!) {
+        if (por.transactionSuccessful) {
           paymentTransactionHash = por.transactionHash;
         }
       } else if (response is CreateAccountOperationResponse &&
           createAccTransactionHash == null) {
         CreateAccountOperationResponse car = response;
-        if (car.transactionSuccessful!) {
+        if (car.transactionSuccessful) {
           createAccTransactionHash = car.transactionHash;
         }
       }
@@ -1011,23 +1092,26 @@ void main() {
 
     payments =
         await sdk.payments.forTransaction(paymentTransactionHash!).execute();
-    assert(payments.records!.length > 0);
+    assert(payments.records.isNotEmpty);
 
     payments =
         await sdk.payments.forTransaction(createAccTransactionHash!).execute();
-    assert(payments.records!.length > 0);
+    assert(payments.records.isNotEmpty);
 
     TransactionResponse tran =
         await sdk.transactions.transaction(paymentTransactionHash);
-    assert(tran.ledger != null);
     payments = await sdk.payments.forLedger(tran.ledger).execute();
-    assert(payments.records!.length > 0);
+    assert(payments.records.isNotEmpty);
   });
 
   test('stream payments', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(accountAId);
 
     KeyPair keyPairB = KeyPair.random();
@@ -1037,7 +1121,7 @@ void main() {
     Transaction transaction = TransactionBuilder(accountA)
         .addOperation(CreateAccountOperationBuilder(accountBId, "1000").build())
         .build();
-    transaction.sign(keyPairA, Network.TESTNET);
+    transaction.sign(keyPairA, network);
 
     SubmitTransactionResponse response =
         await sdk.submitTransaction(transaction);
@@ -1059,7 +1143,7 @@ void main() {
       if (response is PaymentOperationResponse &&
           response.assetType == Asset.TYPE_NATIVE &&
           response.sourceAccount == accountBId &&
-          double.parse(response.amount!) == double.parse(amount)) {
+          double.parse(response.amount) == double.parse(amount)) {
         paymentReceived = true;
       }
     });
@@ -1068,7 +1152,7 @@ void main() {
         .addOperation(
             PaymentOperationBuilder(accountAId, Asset.NATIVE, amount).build())
         .build();
-    transaction.sign(keyPairB, Network.TESTNET);
+    transaction.sign(keyPairB, network);
     response = await sdk.submitTransaction(transaction);
     assert(response.success);
 
@@ -1081,7 +1165,11 @@ void main() {
   test('no signature transaction envelop', () async {
     KeyPair keyPairA = KeyPair.random();
     String accountAId = keyPairA.accountId;
-    await FriendBot.fundTestAccount(accountAId);
+    if (testOn == 'testnet') {
+      await FriendBot.fundTestAccount(accountAId);
+    } else {
+      await FuturenetFriendBot.fundTestAccount(accountAId);
+    }
     AccountResponse accountA = await sdk.accounts.account(keyPairA.accountId);
 
     KeyPair keyPairC = KeyPair.random();
@@ -1094,8 +1182,9 @@ void main() {
 
     String envelopeXdrBase64 = transaction.toEnvelopeXdrBase64();
     AbstractTransaction abstractTransaction =
-    AbstractTransaction.fromEnvelopeXdrString(envelopeXdrBase64);
+        AbstractTransaction.fromEnvelopeXdrString(envelopeXdrBase64);
     Transaction transaction2 = abstractTransaction as Transaction;
-    assert(transaction.sourceAccount.accountId == transaction2.sourceAccount.accountId);
+    assert(transaction.sourceAccount.accountId ==
+        transaction2.sourceAccount.accountId);
   });
 }

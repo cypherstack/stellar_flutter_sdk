@@ -8,24 +8,95 @@ import 'xdr/xdr_signing.dart';
 import 'key_pair.dart';
 import 'muxed_account.dart';
 import 'operation.dart';
-import 'util.dart';
 import 'xdr/xdr_operation.dart';
 import 'xdr/xdr_account.dart';
 import 'assets.dart';
-import "dart:typed_data";
 
+/// Revokes sponsorship of a ledger entry or signer, transferring reserve responsibility.
+///
+/// This operation allows the current sponsor of a ledger entry or signer to revoke
+/// their sponsorship. After revocation, the reserve requirement is transferred back
+/// to the account that owns the entry. This is part of the sponsorship feature
+/// introduced in Protocol 15 via CAP-33.
+///
+/// Revocable Entry Types:
+/// - **Account**: Sponsorship of an account's base reserve
+/// - **Trustline**: Sponsorship of a trustline entry
+/// - **Offer**: Sponsorship of an offer entry
+/// - **Data**: Sponsorship of a data entry
+/// - **Claimable Balance**: Sponsorship of a claimable balance
+/// - **Signer**: Sponsorship of an additional signer on an account
+///
+/// Requirements:
+/// - Source account must be the current sponsor of the entry
+/// - Sponsored account must have sufficient available balance to cover reserves
+/// - After revocation, reserve responsibility returns to the entry owner
+///
+/// Use Cases:
+/// - End temporary sponsorship agreements
+/// - Transfer reserve responsibility back to users
+/// - Clean up sponsorship relationships
+/// - Reduce sponsor's reserve commitments
+///
+/// Example - Revoke Trustline Sponsorship:
+/// ```dart
+/// var revokeOp = RevokeSponsorshipOperationBuilder()
+///   .revokeTrustlineSponsorship(userAccountId, usdAsset)
+///   .setSourceAccount(sponsorAccountId)
+///   .build();
+///
+/// var transaction = TransactionBuilder(sponsorAccount)
+///   .addOperation(revokeOp)
+///   .build();
+/// ```
+///
+/// Example - Revoke Claimable Balance Sponsorship:
+/// ```dart
+/// var revokeOp = RevokeSponsorshipOperationBuilder()
+///   .revokeClaimableBalanceSponsorship(balanceId)
+///   .setSourceAccount(sponsorAccountId)
+///   .build();
+/// ```
+///
+/// Example - Revoke Signer Sponsorship:
+/// ```dart
+/// var revokeOp = RevokeSponsorshipOperationBuilder()
+///   .revokeEd25519Signer(accountId, signerAccountId)
+///   .setSourceAccount(sponsorAccountId)
+///   .build();
+/// ```
+///
+/// See also:
+/// - [BeginSponsoringFutureReservesOperation] to establish sponsorship
+/// - [EndSponsoringFutureReservesOperation] to complete sponsorship sandwich
+/// - [CAP-33](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0033.md)
+/// - [Stellar developer docs](https://developers.stellar.org)
 class RevokeSponsorshipOperation extends Operation {
   XdrLedgerKey? _ledgerKey;
   String? _signerAccountId;
   XdrSignerKey? _signerKey;
 
+  /// Creates a RevokeSponsorshipOperation.
+  ///
+  /// Parameters:
+  /// - [_ledgerKey] The ledger key of the entry (null if revoking signer).
+  /// - [_signerAccountId] The account ID containing the signer (null if revoking entry).
+  /// - [_signerKey] The signer key (null if revoking entry).
   RevokeSponsorshipOperation(
       this._ledgerKey, this._signerAccountId, this._signerKey);
 
+  /// The ledger key of the entry to revoke sponsorship for (null if revoking signer).
   XdrLedgerKey? get ledgerKey => _ledgerKey;
+
+  /// The account ID containing the signer (null if revoking ledger entry).
   String? get signerAccountId => _signerAccountId;
+
+  /// The signer key to revoke sponsorship for (null if revoking ledger entry).
   XdrSignerKey? get signerKey => _signerKey;
 
+  /// Converts this operation to its XDR OperationBody representation.
+  ///
+  /// Returns: XDR OperationBody for this revoke sponsorship operation.
   @override
   XdrOperationBody toOperationBody() {
     XdrOperationBody body =
@@ -49,6 +120,14 @@ class RevokeSponsorshipOperation extends Operation {
     return body;
   }
 
+  /// Creates a [RevokeSponsorshipOperation] from XDR operation.
+  ///
+  /// Used for deserializing operations from XDR format.
+  ///
+  /// Parameters:
+  /// - [op] The XDR revoke sponsorship operation data.
+  ///
+  /// Returns: A configured operation instance, or null if the type is unknown.
   static RevokeSponsorshipOperation? fromXdr(XdrRevokeSponsorshipOp op) {
     switch (op.discriminant) {
       case XdrRevokeSponsorshipType.REVOKE_SPONSORSHIP_LEDGER_ENTRY:
@@ -60,17 +139,51 @@ class RevokeSponsorshipOperation extends Operation {
         XdrSignerKey signerKey = op.signer!.signerKey;
         return RevokeSponsorshipOperation(null, signerAccountId, signerKey);
     }
+    return null;
   }
 }
 
+/// Builder for [RevokeSponsorshipOperation].
+///
+/// Provides methods to revoke sponsorship of different ledger entry types and signers.
+/// Only one revocation type can be specified per builder instance.
+///
+/// Example:
+/// ```dart
+/// var operation = RevokeSponsorshipOperationBuilder()
+///   .revokeTrustlineSponsorship(accountId, asset)
+///   .setSourceAccount(sponsorAccountId)
+///   .build();
+/// ```
 class RevokeSponsorshipOperationBuilder {
   XdrLedgerKey? _ledgerKey;
   String? _signerAccountId;
   XdrSignerKey? _signerKey;
   MuxedAccount? _mSourceAccount;
 
+  /// Creates a RevokeSponsorshipOperationBuilder for building revoke sponsorship operations.
+  ///
+  /// This constructor initializes an empty builder. Use the provided methods to specify
+  /// which type of sponsorship to revoke (account, trustline, offer, data, claimable balance,
+  /// or signer). Only one revocation type can be specified per builder instance.
+  ///
+  /// Example:
+  /// ```dart
+  /// final builder = RevokeSponsorshipOperationBuilder()
+  ///   .revokeTrustlineSponsorship(accountId, asset)
+  ///   .setSourceAccount(sponsorAccountId);
+  /// final operation = builder.build();
+  /// ```
   RevokeSponsorshipOperationBuilder();
 
+  /// Revokes sponsorship of an account's base reserve.
+  ///
+  /// Parameters:
+  /// - [accountId] The account ID whose sponsorship will be revoked.
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeAccountSponsorship(String accountId) {
     if (_ledgerKey != null || _signerKey != null) {
       throw new Exception("can not revoke multiple entries per builder");
@@ -82,6 +195,15 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of a data entry.
+  ///
+  /// Parameters:
+  /// - [accountId] The account ID that owns the data entry.
+  /// - [dataName] The name of the data entry.
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeDataSponsorship(
       String accountId, String dataName) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -97,6 +219,15 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of a trustline.
+  ///
+  /// Parameters:
+  /// - [accountId] The account ID that holds the trustline.
+  /// - [asset] The asset of the trustline.
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeTrustlineSponsorship(
       String accountId, Asset asset) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -112,6 +243,14 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of a claimable balance.
+  ///
+  /// Parameters:
+  /// - [balanceId] The hex-encoded claimable balance ID.
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeClaimableBalanceSponsorship(
       String balanceId) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -120,21 +259,20 @@ class RevokeSponsorshipOperationBuilder {
 
     _ledgerKey = XdrLedgerKey(XdrLedgerEntryType.CLAIMABLE_BALANCE);
 
-    XdrClaimableBalanceID bId = XdrClaimableBalanceID(
-        XdrClaimableBalanceIDType.CLAIMABLE_BALANCE_ID_TYPE_V0);
-
-    Uint8List bytes = Util.hexToBytes(balanceId.toUpperCase());
-    if (bytes.length < 32) {
-      bytes = Util.paddedByteArray(bytes, 32);
-    } else if (bytes.length > 32) {
-      bytes = bytes.sublist(bytes.length - 32, bytes.length);
-    }
-
-    bId.v0 = XdrHash(bytes);
+    XdrClaimableBalanceID bId = XdrClaimableBalanceID.forId(balanceId);
     _ledgerKey!.balanceID = bId;
     return this;
   }
 
+  /// Revokes sponsorship of an offer.
+  ///
+  /// Parameters:
+  /// - [accountId] The account ID of the offer seller.
+  /// - [offerId] The offer ID.
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeOfferSponsorship(
       String accountId, int offerId) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -150,6 +288,15 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of an Ed25519 signer.
+  ///
+  /// Parameters:
+  /// - [signerAccountId] The account ID that has the signer.
+  /// - [ed25519AccountId] The Ed25519 public key of the signer (account ID format).
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeEd25519Signer(
       String signerAccountId, String ed25519AccountId) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -163,6 +310,15 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of a pre-authorized transaction signer.
+  ///
+  /// Parameters:
+  /// - [signerAccountId] The account ID that has the signer.
+  /// - [preAuthTx] The pre-authorized transaction hash (StrKey T format).
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokePreAuthTxSigner(
       String signerAccountId, String preAuthTx) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -176,6 +332,15 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
+  /// Revokes sponsorship of a SHA256 hash signer.
+  ///
+  /// Parameters:
+  /// - [signerAccountId] The account ID that has the signer.
+  /// - [sha256Hash] The SHA256 hash (StrKey X format).
+  ///
+  /// Returns: This builder instance for method chaining.
+  ///
+  /// Throws: Exception if another entry type has already been specified.
   RevokeSponsorshipOperationBuilder revokeSha256HashSigner(
       String signerAccountId, String sha256Hash) {
     if (_ledgerKey != null || _signerKey != null) {
@@ -189,20 +354,34 @@ class RevokeSponsorshipOperationBuilder {
     return this;
   }
 
-  /// Sets the source account for this operation represented by [sourceAccountId].
+  /// Sets the source account for this operation.
+  ///
+  /// The source account must be the current sponsor of the entry or signer.
+  ///
+  /// Parameters:
+  /// - [sourceAccountId] The account ID of the current sponsor.
+  ///
+  /// Returns: This builder instance for method chaining.
   RevokeSponsorshipOperationBuilder setSourceAccount(String sourceAccountId) {
     _mSourceAccount = MuxedAccount.fromAccountId(sourceAccountId);
     return this;
   }
 
-  /// Sets the muxed source account for this operation represented by [sourceAccount].
+  /// Sets the muxed source account for this operation.
+  ///
+  /// Parameters:
+  /// - [sourceAccount] The muxed source account (current sponsor).
+  ///
+  /// Returns: This builder instance for method chaining.
   RevokeSponsorshipOperationBuilder setMuxedSourceAccount(
       MuxedAccount sourceAccount) {
     _mSourceAccount = sourceAccount;
     return this;
   }
 
-  ///Builds an operation
+  /// Builds the revoke sponsorship operation.
+  ///
+  /// Returns: A configured [RevokeSponsorshipOperation] instance.
   RevokeSponsorshipOperation build() {
     RevokeSponsorshipOperation operation =
         RevokeSponsorshipOperation(_ledgerKey, _signerAccountId, _signerKey);

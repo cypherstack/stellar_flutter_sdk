@@ -2,6 +2,7 @@
 // Use of this source code is governed by a license that can be
 // found in the LICENSE file.
 
+import 'package:stellar_flutter_sdk/src/key_pair.dart';
 import 'package:stellar_flutter_sdk/src/xdr/xdr_asset.dart';
 import 'package:stellar_flutter_sdk/src/xdr/xdr_ledger.dart';
 
@@ -10,6 +11,7 @@ import 'xdr_data_io.dart';
 import 'xdr_data_entry.dart';
 import 'xdr_other.dart';
 import 'xdr_signing.dart';
+import 'dart:typed_data';
 
 class XdrMuxedAccount {
   XdrCryptoKeyType _type;
@@ -36,7 +38,7 @@ class XdrMuxedAccount {
     stream.writeInt(muxedAccount.discriminant.value);
     switch (muxedAccount.discriminant) {
       case XdrCryptoKeyType.KEY_TYPE_ED25519:
-        XdrUint256.encode(stream, muxedAccount.ed25519);
+        XdrUint256.encode(stream, muxedAccount.ed25519!);
         break;
       case XdrCryptoKeyType.KEY_TYPE_MUXED_ED25519:
         XdrMuxedAccountMed25519.encode(stream, muxedAccount.med25519!);
@@ -94,6 +96,14 @@ class XdrMuxedAccountMed25519 {
     XdrUint256 dEd25519 = XdrUint256.decode(stream);
     XdrUint64 dId = XdrUint64.decode(stream);
     return XdrMuxedAccountMed25519(dId, dEd25519);
+  }
+
+  String get accountId {
+    XdrDataOutputStream xdrOutputStream = new XdrDataOutputStream();
+    XdrMuxedAccountMed25519.encodeInverted(
+        xdrOutputStream, this);
+    Uint8List bytes = Uint8List.fromList(xdrOutputStream.bytes);
+    return StrKey.encodeStellarMuxedAccountId(bytes);
   }
 }
 
@@ -377,7 +387,8 @@ class XdrAccountEntryV2 {
     XdrUint32 xNumSponsored = XdrUint32.decode(stream);
     XdrUint32 xNumSponsoring = XdrUint32.decode(stream);
     int pSize = stream.readInt();
-    List<XdrAccountID?> xSignerSponsoringIDs = List<XdrAccountID?>.empty(growable: true);
+    List<XdrAccountID?> xSignerSponsoringIDs =
+        List<XdrAccountID?>.empty(growable: true);
     for (int i = 0; i < pSize; i++) {
       int sponsoringIDPresent = stream.readInt();
       if (sponsoringIDPresent != 0) {
@@ -552,6 +563,10 @@ class XdrAccountID {
   static XdrAccountID decode(XdrDataInputStream stream) {
     return XdrAccountID(XdrPublicKey.decode(stream));
   }
+
+  static XdrAccountID forAccountId(String accountId) {
+    return XdrAccountID(XdrPublicKey.forAccountId(accountId));
+  }
 }
 
 class XdrAccountFlags {
@@ -623,7 +638,7 @@ class XdrAccountMergeResult {
     switch (encodedAccountMergeResult.discriminant) {
       case XdrAccountMergeResultCode.ACCOUNT_MERGE_SUCCESS:
         XdrInt64.encode(
-            stream, encodedAccountMergeResult._sourceAccountBalance);
+            stream, encodedAccountMergeResult._sourceAccountBalance!);
         break;
       default:
         break;
@@ -782,7 +797,7 @@ class XdrBeginSponsoringFutureReservesResult {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
       case XdrBeginSponsoringFutureReservesResultCode
-          .BEGIN_SPONSORING_FUTURE_RESERVES_SUCCESS:
+            .BEGIN_SPONSORING_FUTURE_RESERVES_SUCCESS:
         break;
       default:
         break;
@@ -796,7 +811,7 @@ class XdrBeginSponsoringFutureReservesResult {
             XdrBeginSponsoringFutureReservesResultCode.decode(stream));
     switch (decoded.discriminant) {
       case XdrBeginSponsoringFutureReservesResultCode
-          .BEGIN_SPONSORING_FUTURE_RESERVES_SUCCESS:
+            .BEGIN_SPONSORING_FUTURE_RESERVES_SUCCESS:
         break;
       default:
         break;
@@ -876,7 +891,7 @@ class XdrEndSponsoringFutureReservesResult {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
       case XdrEndSponsoringFutureReservesResultCode
-          .END_SPONSORING_FUTURE_RESERVES_SUCCESS:
+            .END_SPONSORING_FUTURE_RESERVES_SUCCESS:
         break;
       default:
         break;
@@ -890,7 +905,7 @@ class XdrEndSponsoringFutureReservesResult {
             XdrEndSponsoringFutureReservesResultCode.decode(stream));
     switch (decoded.discriminant) {
       case XdrEndSponsoringFutureReservesResultCode
-          .END_SPONSORING_FUTURE_RESERVES_SUCCESS:
+            .END_SPONSORING_FUTURE_RESERVES_SUCCESS:
         break;
       default:
         break;
@@ -1161,11 +1176,11 @@ class XdrCreateClaimableBalanceOp {
 
   set asset(XdrAsset value) => this._asset = value;
 
-  XdrInt64 _amount;
+  XdrBigInt64 _amount;
 
-  XdrInt64 get amount => this._amount;
+  XdrBigInt64 get amount => this._amount;
 
-  set amount(XdrInt64 value) => this._amount = value;
+  set amount(XdrBigInt64 value) => this._amount = value;
 
   List<XdrClaimant> _claimants;
 
@@ -1178,7 +1193,7 @@ class XdrCreateClaimableBalanceOp {
   static void encode(
       XdrDataOutputStream stream, XdrCreateClaimableBalanceOp encoded) {
     XdrAsset.encode(stream, encoded.asset);
-    XdrInt64.encode(stream, encoded.amount);
+    XdrBigInt64.encode(stream, encoded.amount);
     int pSize = encoded.claimants.length;
     stream.writeInt(pSize);
     for (int i = 0; i < pSize; i++) {
@@ -1188,7 +1203,7 @@ class XdrCreateClaimableBalanceOp {
 
   static XdrCreateClaimableBalanceOp decode(XdrDataInputStream stream) {
     XdrAsset xAsset = XdrAsset.decode(stream);
-    XdrInt64 xAmount = XdrInt64.decode(stream);
+    XdrBigInt64 xAmount = XdrBigInt64.decode(stream);
     int pSize = stream.readInt();
     List<XdrClaimant> xClaimants = List<XdrClaimant>.empty(growable: true);
     for (int i = 0; i < pSize; i++) {
@@ -1430,7 +1445,7 @@ class XdrClawbackClaimableBalanceResult {
     stream.writeInt(encoded.discriminant.value);
     switch (encoded.discriminant) {
       case XdrClawbackClaimableBalanceResultCode
-          .CLAWBACK_CLAIMABLE_BALANCE_SUCCESS:
+            .CLAWBACK_CLAIMABLE_BALANCE_SUCCESS:
         break;
       default:
         break;
@@ -1443,7 +1458,7 @@ class XdrClawbackClaimableBalanceResult {
             XdrClawbackClaimableBalanceResultCode.decode(stream));
     switch (decoded.discriminant) {
       case XdrClawbackClaimableBalanceResultCode
-          .CLAWBACK_CLAIMABLE_BALANCE_SUCCESS:
+            .CLAWBACK_CLAIMABLE_BALANCE_SUCCESS:
         break;
       default:
         break;
@@ -1603,23 +1618,23 @@ class XdrCreateAccountOp {
 
   set destination(XdrAccountID value) => this._destination = value;
 
-  XdrInt64 _startingBalance;
+  XdrBigInt64 _startingBalance;
 
-  XdrInt64 get startingBalance => this._startingBalance;
+  XdrBigInt64 get startingBalance => this._startingBalance;
 
-  set startingBalance(XdrInt64 value) => this._startingBalance = value;
+  set startingBalance(XdrBigInt64 value) => this._startingBalance = value;
 
   XdrCreateAccountOp(this._destination, this._startingBalance);
 
   static void encode(
       XdrDataOutputStream stream, XdrCreateAccountOp encodedCreateAccountOp) {
     XdrAccountID.encode(stream, encodedCreateAccountOp.destination);
-    XdrInt64.encode(stream, encodedCreateAccountOp.startingBalance);
+    XdrBigInt64.encode(stream, encodedCreateAccountOp.startingBalance);
   }
 
   static XdrCreateAccountOp decode(XdrDataInputStream stream) {
     return XdrCreateAccountOp(
-        XdrAccountID.decode(stream), XdrInt64.decode(stream));
+        XdrAccountID.decode(stream), XdrBigInt64.decode(stream));
   }
 }
 
@@ -2076,49 +2091,49 @@ class XdrSetOptionsOp {
     }
     if (encodedSetOptionsOp.clearFlags != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.clearFlags);
+      XdrUint32.encode(stream, encodedSetOptionsOp.clearFlags!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.setFlags != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.setFlags);
+      XdrUint32.encode(stream, encodedSetOptionsOp.setFlags!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.masterWeight != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.masterWeight);
+      XdrUint32.encode(stream, encodedSetOptionsOp.masterWeight!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.lowThreshold != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.lowThreshold);
+      XdrUint32.encode(stream, encodedSetOptionsOp.lowThreshold!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.medThreshold != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.medThreshold);
+      XdrUint32.encode(stream, encodedSetOptionsOp.medThreshold!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.highThreshold != null) {
       stream.writeInt(1);
-      XdrUint32.encode(stream, encodedSetOptionsOp.highThreshold);
+      XdrUint32.encode(stream, encodedSetOptionsOp.highThreshold!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.homeDomain != null) {
       stream.writeInt(1);
-      XdrString32.encode(stream, encodedSetOptionsOp.homeDomain);
+      XdrString32.encode(stream, encodedSetOptionsOp.homeDomain!);
     } else {
       stream.writeInt(0);
     }
     if (encodedSetOptionsOp.signer != null) {
       stream.writeInt(1);
-      XdrSigner.encode(stream, encodedSetOptionsOp.signer);
+      XdrSigner.encode(stream, encodedSetOptionsOp.signer!);
     } else {
       stream.writeInt(0);
     }
@@ -2167,21 +2182,21 @@ class XdrSetOptionsOp {
 }
 
 class XdrSequenceNumber {
-  XdrInt64 _sequenceNumber;
+  XdrBigInt64 _sequenceNumber;
 
-  XdrInt64 get sequenceNumber => this._sequenceNumber;
+  XdrBigInt64 get sequenceNumber => this._sequenceNumber;
 
-  set sequenceNumber(XdrInt64 value) => this._sequenceNumber = value;
+  set sequenceNumber(XdrBigInt64 value) => this._sequenceNumber = value;
 
   XdrSequenceNumber(this._sequenceNumber);
 
   static void encode(
       XdrDataOutputStream stream, XdrSequenceNumber encodedSequenceNumber) {
-    XdrInt64.encode(stream, encodedSequenceNumber._sequenceNumber);
+    XdrBigInt64.encode(stream, encodedSequenceNumber._sequenceNumber);
   }
 
   static XdrSequenceNumber decode(XdrDataInputStream stream) {
-    return XdrSequenceNumber(XdrInt64.decode(stream));
+    return XdrSequenceNumber(XdrBigInt64.decode(stream));
   }
 }
 
@@ -2190,13 +2205,13 @@ class XdrLiquidityPoolDepositOp {
   XdrHash get liquidityPoolID => this._liquidityPoolID;
   set liquidityPoolID(XdrHash value) => this._liquidityPoolID = value;
 
-  XdrInt64 _maxAmountA;
-  XdrInt64 get maxAmountA => this._maxAmountA;
-  set maxAmountA(XdrInt64 value) => this._maxAmountA = value;
+  XdrBigInt64 _maxAmountA;
+  XdrBigInt64 get maxAmountA => this._maxAmountA;
+  set maxAmountA(XdrBigInt64 value) => this._maxAmountA = value;
 
-  XdrInt64 _maxAmountB;
-  XdrInt64 get maxAmountB => this._maxAmountB;
-  set maxAmountB(XdrInt64 value) => this._maxAmountB = value;
+  XdrBigInt64 _maxAmountB;
+  XdrBigInt64 get maxAmountB => this._maxAmountB;
+  set maxAmountB(XdrBigInt64 value) => this._maxAmountB = value;
 
   XdrPrice _minPrice;
   XdrPrice get minPrice => this._minPrice;
@@ -2212,16 +2227,16 @@ class XdrLiquidityPoolDepositOp {
   static void encode(
       XdrDataOutputStream stream, XdrLiquidityPoolDepositOp encoded) {
     XdrHash.encode(stream, encoded.liquidityPoolID);
-    XdrInt64.encode(stream, encoded.maxAmountA);
-    XdrInt64.encode(stream, encoded.maxAmountB);
+    XdrBigInt64.encode(stream, encoded.maxAmountA);
+    XdrBigInt64.encode(stream, encoded.maxAmountB);
     XdrPrice.encode(stream, encoded.minPrice);
     XdrPrice.encode(stream, encoded.maxPrice);
   }
 
   static XdrLiquidityPoolDepositOp decode(XdrDataInputStream stream) {
     XdrHash xLiquidityPoolID = XdrHash.decode(stream);
-    XdrInt64 xMaxAmountA = XdrInt64.decode(stream);
-    XdrInt64 xMaxAmountB = XdrInt64.decode(stream);
+    var xMaxAmountA = XdrBigInt64.decode(stream);
+    var xMaxAmountB = XdrBigInt64.decode(stream);
     XdrPrice xMinPrice = XdrPrice.decode(stream);
     XdrPrice xMaxPrice = XdrPrice.decode(stream);
     return XdrLiquidityPoolDepositOp(
@@ -2341,17 +2356,17 @@ class XdrLiquidityPoolWithdrawOp {
   XdrHash get liquidityPoolID => this._liquidityPoolID;
   set liquidityPoolID(XdrHash value) => this._liquidityPoolID = value;
 
-  XdrInt64 _amount;
-  XdrInt64 get amount => this._amount;
-  set amount(XdrInt64 value) => this._amount = value;
+  XdrBigInt64 _amount;
+  XdrBigInt64 get amount => this._amount;
+  set amount(XdrBigInt64 value) => this._amount = value;
 
-  XdrInt64 _minAmountA;
-  XdrInt64 get minAmountA => this._minAmountA;
-  set minAmountA(XdrInt64 value) => this._minAmountA = value;
+  XdrBigInt64 _minAmountA;
+  XdrBigInt64 get minAmountA => this._minAmountA;
+  set minAmountA(XdrBigInt64 value) => this._minAmountA = value;
 
-  XdrInt64 _minAmountB;
-  XdrInt64 get minAmountB => this._minAmountB;
-  set minAmountB(XdrInt64 value) => this._minAmountB = value;
+  XdrBigInt64 _minAmountB;
+  XdrBigInt64 get minAmountB => this._minAmountB;
+  set minAmountB(XdrBigInt64 value) => this._minAmountB = value;
 
   XdrLiquidityPoolWithdrawOp(
       this._liquidityPoolID, this._amount, this._minAmountA, this._minAmountB);
@@ -2359,17 +2374,17 @@ class XdrLiquidityPoolWithdrawOp {
   static void encode(
       XdrDataOutputStream stream, XdrLiquidityPoolWithdrawOp encoded) {
     XdrHash.encode(stream, encoded.liquidityPoolID);
-    XdrInt64.encode(stream, encoded.amount);
-    XdrInt64.encode(stream, encoded.minAmountA);
-    XdrInt64.encode(stream, encoded.minAmountB);
+    XdrBigInt64.encode(stream, encoded.amount);
+    XdrBigInt64.encode(stream, encoded.minAmountA);
+    XdrBigInt64.encode(stream, encoded.minAmountB);
   }
 
   static XdrLiquidityPoolWithdrawOp decode(XdrDataInputStream stream) {
     return XdrLiquidityPoolWithdrawOp(
         XdrHash.decode(stream),
-        XdrInt64.decode(stream),
-        XdrInt64.decode(stream),
-        XdrInt64.decode(stream));
+        XdrBigInt64.decode(stream),
+        XdrBigInt64.decode(stream),
+        XdrBigInt64.decode(stream));
   }
 }
 
